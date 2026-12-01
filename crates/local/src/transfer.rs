@@ -360,6 +360,26 @@ pub fn sendable(store: &Store, this: &str, dir: Option<&Path>) -> Result<Vec<Sen
     Ok(out.into_values().collect())
 }
 
+/// The most [`send_needed`] puts in the cloud folder on its own in one go;
+/// more than this waits for the user's Send, so a cloud plan isn't filled
+/// without a word.
+pub const AUTO_SEND_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Send the big files linked machines need that this machine (`this`) has
+/// and hasn't sent yet, without being asked (decision #128), while they
+/// fit [`AUTO_SEND_BYTES`] together. Returns how many were copied.
+pub fn send_needed(store: &Store, this: &str, dir: &Path) -> Result<usize, String> {
+    let files: Vec<Sendable> = sendable(store, this, Some(dir))?
+        .into_iter()
+        .filter(|f| !f.sent)
+        .collect();
+    let bytes: u64 = files.iter().map(|f| f.size).sum();
+    if files.is_empty() || bytes > AUTO_SEND_BYTES {
+        return Ok(0);
+    }
+    send(dir, &files)
+}
+
 /// Where this machine keeps the file at `root`/`rel` with that size, per its scan.
 fn local_copy(here: &Manifest, root: &str, rel: &str, size: u64) -> Option<PathBuf> {
     here.items
@@ -880,6 +900,39 @@ mod tests {
         assert!(!cloud.join(&name).exists());
         assert!(cloud.join("notes.txt").exists(), "only Patch Pilot's files");
         assert_eq!(store.restore_points("mac").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn big_files_other_machines_need_send_themselves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pc_dir = tmp.path().join("pc");
+        let mac_dir = tmp.path().join("mac");
+        let cloud = tmp.path().join(FOLDER_NAME);
+        std::fs::create_dir_all(pc_dir.join("Pro-Q 4")).unwrap();
+        let bytes = vec![3u8; BIG as usize];
+        std::fs::write(pc_dir.join("Pro-Q 4/Huge.ffp"), &bytes).unwrap();
+        let mut store = Store::open_in_memory().unwrap();
+        let pc = machine("pc", "Studio PC", Os::Macos, &pc_dir, true);
+        let mac = machine("mac", "MacBook", Os::Macos, &mac_dir, false);
+        for m in [&pc, &mac] {
+            store
+                .save_manifest(m, patchpilot_store::SnapshotReason::FirstScan, 1)
+                .unwrap();
+        }
+        store.save_golden(&pc, Some("pc"), None, 1).unwrap();
+
+        // Nobody asked or pressed Send: the machine that has it sends it,
+        // once, and the one that needs it places it.
+        assert_eq!(send_needed(&store, "mac", &cloud).unwrap(), 0);
+        assert_eq!(send_needed(&store, "pc", &cloud).unwrap(), 1);
+        assert_eq!(send_needed(&store, "pc", &cloud).unwrap(), 0);
+        let blobs = tmp.path().join("blobs");
+        let r = receive(&mut store, &blobs, "mac", &cloud, 2).unwrap();
+        assert_eq!(r.placed, 1);
+        assert_eq!(
+            std::fs::read(mac_dir.join("Pro-Q 4/Huge.ffp")).unwrap(),
+            bytes
+        );
     }
 
     #[test]
