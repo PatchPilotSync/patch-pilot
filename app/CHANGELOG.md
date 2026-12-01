@@ -4,6 +4,16 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
+## 0.4.62 - 2026-12-01
+
+### New
+
+- **Ignore for "templates are missing plug-ins".** In Compare you can now ignore the whole notice, one app's plug-ins, a single plug-in or a single template, and Get Up To Speed's template lines have Ignore too. Ignored plug-ins and templates drop out of every count, and "things ignored" lists them so you can bring them back.
+
+### Fixed
+
+- Reaper templates that use multichannel plug-ins no longer show them as missing. Reaper's channel note, like "(12ch)" or "(16 out)", was being read as the plug-in's maker. This corrects itself on each machine's next scan.
+
 ## 0.4.61 - 2026-12-01
 
 ### New

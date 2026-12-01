@@ -148,12 +148,32 @@ fn split_display(display: &str) -> Option<(PluginFormat, String, Option<String>)
         "CLAP" | "CLAPI" => PluginFormat::Clap,
         _ => return None,
     };
-    let rest = rest.trim();
+    let mut rest = rest.trim();
+    // Reaper adds the channel layout after the vendor: `(12ch)`, `(2->12ch)`,
+    // `(16 out)`. Read as the vendor, it made a plug-in nobody has.
+    while let Some((before, note)) = rest.strip_suffix(')').and_then(|r| r.rsplit_once(" ("))
+        && is_channel_note(note)
+    {
+        rest = before.trim_end();
+    }
     let (name, vendor) = match rest.strip_suffix(')').and_then(|r| r.rsplit_once(" (")) {
         Some((n, v)) if !v.is_empty() => (n.trim().to_owned(), Some(v.to_owned())),
         _ => (rest.to_owned(), None),
     };
     Some((format, name, vendor))
+}
+
+/// `12ch`, `2->12ch`, `16 out`: how many channels Reaper gave the plug-in.
+fn is_channel_note(note: &str) -> bool {
+    let note = note.trim().to_ascii_lowercase();
+    let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    if let Some(n) = note.strip_suffix("ch") {
+        return match n.split_once("->") {
+            Some((from, to)) => digits(from) && digits(to),
+            None => digits(n),
+        };
+    }
+    note.strip_suffix(" out").is_some_and(digits)
 }
 
 /// `1997878177{5653...}` → `5653...` uppercased, if it holds 32 hex chars.
@@ -900,6 +920,35 @@ mod tests {
             Some((PluginFormat::Clap, "Bare".into(), None))
         );
         assert_eq!(split_display("DX: Old"), None);
+    }
+
+    #[test]
+    fn channel_layout_is_not_the_vendor() {
+        let named = |display: &str| {
+            let (_, name, vendor) = split_display(display).unwrap();
+            (name, vendor.unwrap_or_default())
+        };
+        for display in [
+            "VST3: DynOne3 (Leapwing Audio) (12ch)",
+            "VST3: DynOne3 (Leapwing Audio) (2->12ch)",
+            "VST3: DynOne3 (Leapwing Audio)",
+        ] {
+            assert_eq!(
+                named(display),
+                ("DynOne3".to_owned(), "Leapwing Audio".to_owned()),
+                "{display}"
+            );
+        }
+        assert_eq!(
+            named("VSTi: Reaktor 6 (Native Instruments GmbH) (16 out)"),
+            ("Reaktor 6".to_owned(), "Native Instruments GmbH".to_owned())
+        );
+        // No vendor, only the layout; and a name that merely ends like one.
+        assert_eq!(named("VST: Old Verb (8ch)"), ("Old Verb".into(), "".into()));
+        assert_eq!(
+            named("VST3: Bus (Match) (Acme Audio)"),
+            ("Bus (Match)".to_owned(), "Acme Audio".to_owned())
+        );
     }
 
     #[test]

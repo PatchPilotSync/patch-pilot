@@ -14,7 +14,7 @@ use serde::Serialize;
 use crate::diff::{ParityState, diff_manifests};
 use crate::{
     Need, OtherFormats, Plan, Step, TemplateReadiness, align_products, apply_profile, compare,
-    template_readiness, up_to_speed,
+    target_readiness, up_to_speed,
 };
 
 /// Checks after the plan that Patch Pilot can't see for itself, so the user
@@ -150,7 +150,7 @@ pub fn setup_progress(
         }
     }));
 
-    let templates = template_readiness(&m);
+    let templates = target_readiness(&g, profile, &m);
     let templates_ready = templates.iter().filter(|t| t.is_ready()).count();
     let done = steps
         .iter()

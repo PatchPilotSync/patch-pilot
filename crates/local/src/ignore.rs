@@ -356,4 +356,76 @@ mod tests {
         assert!(score(&store) < 100);
         assert!(daw_watched(&store, "laptop", Daw::Reaper).unwrap());
     }
+
+    /// Ignore reaches "templates are missing plug-ins" (decision #131): the
+    /// plug-in a template lacks, or the template itself, here and in Get Up
+    /// To Speed.
+    #[test]
+    fn ignoring_a_plugin_or_a_template_clears_template_readiness() {
+        let load = |name: &str| {
+            let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/parity/readiness")
+                .join(name);
+            Manifest::from_json(&std::fs::read_to_string(path).unwrap()).unwrap()
+        };
+        let (golden, laptop) = (load("golden.json"), load("laptop.json"));
+        let id = laptop.machine.id.clone();
+        let mut store = Store::open_in_memory().unwrap();
+        crate::save_scan(&mut store, &golden).unwrap();
+        store
+            .save_golden(&golden, Some(&golden.machine.id), None, 1)
+            .unwrap();
+        crate::save_scan(&mut store, &laptop).unwrap();
+        // (templates listed, templates missing something) in Compare and in Get Up To Speed.
+        let seen = |s: &Store| {
+            let target = s.target_for(&id).unwrap();
+            let c = patchpilot_parity::compare(&golden, &target, &laptop);
+            let p = patchpilot_parity::setup_progress(
+                &golden,
+                &target,
+                &laptop,
+                &laptop,
+                &BTreeSet::new(),
+            );
+            assert_eq!(c.templates, p.templates);
+            (
+                c.templates.len(),
+                c.templates.iter().filter(|t| !t.is_ready()).count(),
+                p.templates_ready,
+            )
+        };
+        assert_eq!(seen(&store), (1, 1, 0));
+
+        let comp = vec![Matcher::Product(ProductId("acme-audio/acme-comp".into()))];
+        ignore(&mut store, &id, "Acme Comp", comp, false, 2).unwrap();
+        assert_eq!(seen(&store), (1, 0, 1));
+        let key = views(&store, &id, Some(&golden)).unwrap()[0].key.clone();
+        unignore(&mut store, &id, &key, 3).unwrap();
+        assert_eq!(seen(&store), (1, 1, 0));
+
+        let template = laptop
+            .items
+            .iter()
+            .find(|i| !i.requires.is_empty())
+            .and_then(|i| i.product_id.clone())
+            .unwrap();
+        ignore(
+            &mut store,
+            &id,
+            "Lead Vocal",
+            vec![Matcher::Product(template)],
+            false,
+            4,
+        )
+        .unwrap();
+        assert_eq!(seen(&store), (0, 0, 0));
+        // Only on the laptop.
+        let studio = store.target_for(&golden.machine.id).unwrap();
+        assert_eq!(
+            patchpilot_parity::compare(&golden, &studio, &golden)
+                .templates
+                .len(),
+            1
+        );
+    }
 }

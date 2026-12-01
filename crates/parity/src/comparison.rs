@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::{
     ParityState, Reason, ScoreWeights, TemplateReadiness, align_products, apply_profile,
-    required_products, score_machine, template_readiness,
+    required_products, score_machine, target_readiness,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -145,7 +145,7 @@ pub fn compare(golden: &Manifest, profile: &TargetProfile, machine: &Manifest) -
         score: score.score,
         reasons: score.reasons,
         rows,
-        templates: template_readiness(&machine),
+        templates: target_readiness(&golden, profile, &machine),
         unresolved: score.diff.unresolved.len(),
     }
 }
