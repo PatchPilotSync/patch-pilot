@@ -1170,6 +1170,89 @@ mod tests {
         );
     }
 
+    /// Decision #130, end to end: two machines whose backups came from
+    /// before the one folder update one after the other.
+    #[test]
+    fn old_folders_move_once_both_machines_have_updated_and_nothing_is_copied_again() {
+        use crate::layout;
+        let tmp = tempfile::tempdir().unwrap();
+        let cloud = tmp.path().join("Dropbox");
+        let old = cloud.join(FOLDER_NAME);
+        let machine = |id: &str, name: &str| {
+            let reaper = tmp.path().join(id);
+            put(&reaper, DRUMS, id);
+            let mut store = Store::open_in_memory().unwrap();
+            store
+                .save_manifest(&scan(id, name, &reaper, &[DRUMS]), SnapshotReason::Scan, 1)
+                .unwrap();
+            back_up(&store, id, None, &old, 1_761_446_918).unwrap();
+            // As an older Patch Pilot wrote it: no `layout`.
+            let index = old.join(name).join("Backups/2025-10-26 02.48.38.json");
+            let mut json: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&index).unwrap()).unwrap();
+            json.as_object_mut().unwrap().remove("layout");
+            std::fs::write(&index, json.to_string()).unwrap();
+            store
+        };
+        let pc_store = machine("pc", "Studio PC");
+        let mac_store = machine("mac", "MacBook");
+        let linked: BTreeSet<String> = ["pc".to_owned(), "mac".to_owned()].into();
+        let settings = || BackupSettings {
+            service: Some("dropbox".into()),
+            folder: Some(cloud.clone()),
+            ..BackupSettings::default()
+        };
+        let (mut pc, mut mac) = (settings(), settings());
+        let now = 1_761_500_000;
+        let settle = |s: &mut BackupSettings, this: &str| {
+            layout::settle_backup(s, this, &linked, now, &mut || true).unwrap()
+        };
+
+        // The PC updates first: it stays in the old folder, where the Mac
+        // still looks, and backs up once more to say it's ready.
+        assert_eq!(settle(&mut pc, "pc"), ["MacBook"]);
+        assert_eq!(backup_dir(&pc), Some(old.clone()));
+        let r = back_up(&pc_store, "pc", None, &old, now).unwrap();
+        assert!(!r.unchanged);
+        assert_eq!((r.copied, r.versioned), (0, 0), "only a new index");
+        assert!(
+            back_up(&pc_store, "pc", None, &old, now + 60)
+                .unwrap()
+                .unchanged
+        );
+        assert_eq!(settle(&mut pc, "pc"), ["MacBook"]);
+
+        // The Mac updates. Every other machine is ready and it has the
+        // lower ID, so it moves the folders, then says it's ready too.
+        assert!(settle(&mut mac, "mac").is_empty());
+        let new = layout::new_backup(&cloud);
+        assert!(!old.exists());
+        assert_eq!(backup_dir(&mac), Some(new.clone()));
+        let r = back_up(&mac_store, "mac", None, &new, now).unwrap();
+        assert_eq!((r.unchanged, r.copied, r.versioned), (false, 0, 0));
+
+        // The PC follows, and its next backup finds everything in place.
+        settle(&mut pc, "pc");
+        assert_eq!(backup_dir(&pc), Some(new.clone()));
+        assert!(
+            back_up(&pc_store, "pc", None, &new, now + 120)
+                .unwrap()
+                .unchanged
+        );
+        assert_eq!(
+            std::fs::read_to_string(new.join("Studio PC/Files/Reaper").join(DRUMS)).unwrap(),
+            "pc"
+        );
+        assert_eq!(stamps(&new.join("Studio PC")).len(), 2);
+        assert_eq!(
+            walk(&cloud)
+                .iter()
+                .filter(|p| p.ends_with("Drums.RTrackTemplate"))
+                .count(),
+            2
+        );
+    }
+
     #[test]
     fn backs_up_only_changes_and_keeps_every_version() {
         let tmp = tempfile::tempdir().unwrap();
