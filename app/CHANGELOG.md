@@ -9,6 +9,11 @@ becomes its release notes, which the app shows when it offers that update
 ### Improved
 
 - **One Patch Pilot folder in your cloud folder.** Backups and big files now go in a single "Patch Pilot" folder, with "Backup" and "Transfers" inside it, instead of "Patch Pilot Backup" and "Patch Pilot Transfers" side by side. Patch Pilot moves the folders you already have on its own, once every linked machine has this version and has backed up once. Until then everything keeps working where it is, and Sync & backup says which machine it's waiting for. The folders are renamed in place, so nothing is copied, deleted or uploaded again. If you sync through GitHub or your home network, an older "Patch Pilot Backup" folder left in your cloud folder moves into the same place.
+- On your Primary machine, Compare says what it shows: what changed there since the Primary Rig was saved, with Gone, Changed and Updated since v3 sections and an Update Primary Rig button that asks before saving the next version.
+
+### Fixed
+
+- Compare no longer gets stuck on "Comparing with the Primary Rig…" on a big rig. A sync or rescan landing no longer restarts the comparison, and the window no longer freezes when thousands of files aren't in the Primary Rig yet.
 
 ## 0.4.60 - 2026-12-01
 
