@@ -74,7 +74,7 @@ pub struct SyncView {
     /// Other machines linked to this one.
     pub linked: usize,
     pub conflicts: Vec<Conflict>,
-    /// How files changed on two machines settle (decision #127).
+    /// How files changed on two machines settle (decision #128).
     pub rule: BothChanged,
     /// Those that settled themselves, newest first, the last [`SETTLED_SHOWN`].
     pub settled: Vec<Settled>,

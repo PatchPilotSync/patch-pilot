@@ -614,7 +614,7 @@ function useSyncView(onError: (e: string) => void, backup: BackupView | null) {
 
 /**
  * Files changed here and on another machine, while Settings says to ask
- * (decision #127; otherwise they settle themselves and this shows nothing):
+ * (decision #128; otherwise they settle themselves and this shows nothing):
  * nothing is replaced until the user picks a copy, and no conflicted-copy
  * files are made. The other copy stays in that machine's backup folder
  * meanwhile.
@@ -1027,7 +1027,7 @@ function SyncSummary({ sync }: { sync: SyncView }) {
   );
 }
 
-/** What happens to a file changed on two machines, by Settings' rule (decision #127). */
+/** What happens to a file changed on two machines, by Settings' rule (decision #128). */
 const RULE_TEXT = {
   newest:
     "A file changed on two machines keeps its newest copy on both; the older one is saved first, so History can bring it back.",
@@ -1037,7 +1037,7 @@ const RULE_TEXT = {
 } as const;
 
 /**
- * Files changed on two machines that settled themselves (decision #127):
+ * Files changed on two machines that settled themselves (decision #128):
  * one quiet line that opens to which copy each kept. Nothing to do here;
  * it's a record, and History undoes any of them.
  */

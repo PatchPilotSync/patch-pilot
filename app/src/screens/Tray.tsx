@@ -24,7 +24,7 @@ import { STATE_TILE } from "./Compare";
 
 // The tray / menu bar popover (decision #35): the compact view of every
 // machine's parity, and of what this machine needs. What another machine
-// needs is that machine's business (decision #128): its row opens it in the
+// needs is that machine's business (decision #129): its row opens it in the
 // main window. It loads when it is shown and never polls. Every route
 // into the main window is visible (decision #37): a labelled Expand button,
 // clickable machine and need rows, and a double-click on any empty spot.

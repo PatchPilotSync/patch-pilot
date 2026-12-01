@@ -29,7 +29,7 @@ export function BigFiles({
   /** One notice line that opens to the details, for This machine. */
   compact?: boolean;
   /**
-   * This machine shows the line in one of two places (decision #127):
+   * This machine shows the line in one of two places (decision #128):
    * `asks` only while the user has something to do (pick a folder, press
    * Send, free up space), `rest` only while they don't.
    */

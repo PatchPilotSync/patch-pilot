@@ -415,7 +415,7 @@ export interface TransferView {
   /** Big files this machine asked for that haven't arrived yet. */
   requested: number;
   last: ReceiveReport;
-  /** Files not sent yet go on their own, so there's nothing to press (decision #127). */
+  /** Files not sent yet go on their own, so there's nothing to press (decision #128). */
   auto_send: boolean;
 }
 
@@ -661,12 +661,12 @@ export interface SyncPlaced {
   renamed: number;
   /** What the files written are ("Collection names"), each once. */
   kinds: string[];
-  /** Of `files`, those also changed here, where the other copy won (decision #127). */
+  /** Of `files`, those also changed here, where the other copy won (decision #128). */
   settled: number;
   restore_point: number | null;
 }
 
-/** A file changed here and on another machine that settled itself (decision #127). */
+/** A file changed here and on another machine that settled itself (decision #128). */
 export interface SyncSettled {
   app: string;
   kind: string;
@@ -1271,7 +1271,7 @@ export interface AppPrefs {
   extra_folders: { format: PluginFormat; path: string }[];
   /** Forget restore points older than this; null keeps them all. */
   restore_days: number | null;
-  /** How a file changed on two machines is settled (decision #127). */
+  /** How a file changed on two machines is settled (decision #128). */
   both_changed: BothChanged;
   /** Send big files linked machines need without asking. */
   send_big_files: boolean;

@@ -25,7 +25,7 @@ pub enum Rescan {
 }
 
 /// What happens to a file changed both here and on a linked machine since
-/// they last matched (decision #127). Either way the copy that loses is
+/// they last matched (decision #128). Either way the copy that loses is
 /// saved in a restore point on its machine first, so History can undo it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

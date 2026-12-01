@@ -23,7 +23,7 @@
 //! - Never loses an edit: a file here is replaced without a second thought
 //!   only when it is still the copy last synced and the other machine's
 //!   copy changed since it was last seen. A file changed on both machines
-//!   settles itself by [`BothChanged`] (decision #127): the newest copy is
+//!   settles itself by [`BothChanged`] (decision #128): the newest copy is
 //!   kept on every machine (or the Primary Rig's machine's), and the copy
 //!   that loses is saved in a restore point on its machine first, so
 //!   History brings it back. Both machines decide from the same two
@@ -138,7 +138,7 @@ impl Conflict {
 }
 
 /// A file changed here and on another machine that settled itself (decision
-/// #127). Mirrored in `app/src/api.ts`.
+/// #128). Mirrored in `app/src/api.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settled {
     pub app: String,
@@ -441,7 +441,7 @@ pub fn sync_in(
 /// turned off here, or on the machine a backup is from, are left alone. A
 /// backup is taken only when `rig` signed it, or it has no signature and
 /// its machine never sent a signed one (decision #118). `rule` settles
-/// files changed on two machines (decision #127); [`sync_in`] asks.
+/// files changed on two machines (decision #128); [`sync_in`] asks.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_in_with(
     store: &mut Store,

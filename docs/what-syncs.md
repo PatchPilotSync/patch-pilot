@@ -23,7 +23,7 @@ places what's new, changed or renamed on its linked machines (decisions #70,
 
 ## A file changed on two machines
 
-It settles itself (decision #127). By default **the newest copy wins**: both
+It settles itself (decision #128). By default **the newest copy wins**: both
 machines read when each copy last changed from the two backups, so they reach
 the same answer, and the machine whose copy lost takes the other one. The copy
 that lost is saved in a restore point first, so History brings it back. Two

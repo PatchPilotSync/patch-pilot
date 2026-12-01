@@ -366,7 +366,7 @@ pub fn sendable(store: &Store, this: &str, dir: Option<&Path>) -> Result<Vec<Sen
 pub const AUTO_SEND_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Send the big files linked machines need that this machine (`this`) has
-/// and hasn't sent yet, without being asked (decision #127), while they
+/// and hasn't sent yet, without being asked (decision #128), while they
 /// fit [`AUTO_SEND_BYTES`] together. Returns how many were copied.
 pub fn send_needed(store: &Store, this: &str, dir: &Path) -> Result<usize, String> {
     let files: Vec<Sendable> = sendable(store, this, Some(dir))?

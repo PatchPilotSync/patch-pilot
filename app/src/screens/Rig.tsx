@@ -61,7 +61,7 @@ interface Props {
 }
 
 /**
- * This machine (decision #127). At first it shows only how things stand
+ * This machine (decision #128). At first it shows only how things stand
  * (one summary of syncing, and this machine's place next to the Primary
  * Rig) and what needs the user, if anything. Everything else the screen
  * knows (the Sync & backup details, plug-in updates, the plug-in list,

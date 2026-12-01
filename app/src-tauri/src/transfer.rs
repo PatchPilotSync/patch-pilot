@@ -41,7 +41,7 @@ pub struct TransferView {
     pub requested: usize,
     /// What the last look at the folder did here.
     pub last: ReceiveReport,
-    /// The files not sent yet go on their own (decision #127): Settings
+    /// The files not sent yet go on their own (decision #128): Settings
     /// allows it and they fit, so there's nothing to press.
     pub auto_send: bool,
 }
@@ -113,7 +113,7 @@ fn receive() -> Result<(ReceiveReport, usize), String> {
     let blobs = app_dir()?.join("blobs");
     let mut store = open(&db)?;
     transfer::send_requested(&store, &this, &dir)?;
-    // What linked machines need goes on its own too (decision #127); a
+    // What linked machines need goes on its own too (decision #128); a
     // failure here (a file open elsewhere) mustn't stop what arrived.
     let sent = if crate::settings::app_prefs().send_big_files {
         transfer::send_needed(&store, &this, &dir).unwrap_or(0)

@@ -125,7 +125,7 @@ pub struct BackedUpFile {
     /// When this copy was last changed on its machine, Unix seconds: the
     /// file's modified time when a backup first held this copy. Decides
     /// which copy is newer when a file changed on two machines (decision
-    /// #127). `None` in backups made before 0.4.60.
+    /// #128). `None` in backups made before 0.4.60.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_at: Option<i64>,
 }
