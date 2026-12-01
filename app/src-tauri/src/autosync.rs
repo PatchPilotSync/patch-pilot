@@ -109,13 +109,26 @@ pub fn enabled() -> bool {
     app_dir().is_ok_and(|d| backup::load_settings(&d).keep_in_sync)
 }
 
-/// The `Patch Pilot Backup` folder, when keeping in sync is on and it's there.
+/// The backup folder, when keeping in sync is on and it's there.
 fn sync_dir() -> Option<PathBuf> {
     let settings = backup::load_settings(&app_dir().ok()?);
     if !settings.keep_in_sync {
         return None;
     }
     backup_dir(&settings).filter(|d| d.is_dir())
+}
+
+/// A look, Sync with or conflict choice is reading the backup folder now.
+pub(crate) fn busy(app: &AppHandle) -> bool {
+    app.state::<SyncState>().running.try_lock().is_err()
+}
+
+/// Let go of the backup folder, so it can be renamed (decision #130); the
+/// next [`BACKUP_CHANGED`] watches the folder then in use.
+pub(crate) fn unwatch(app: &AppHandle) {
+    if let Ok(mut slot) = app.state::<SyncState>().watch.lock() {
+        *slot = None;
+    }
 }
 
 fn rewatch(app: &AppHandle) {
@@ -194,6 +207,7 @@ pub fn look(app: &AppHandle) {
 }
 
 fn sync_now(app: &AppHandle) -> Result<Option<SyncReport>, String> {
+    crate::layout::settle(app, crate::layout::From::Look);
     let Some(dir) = sync_dir() else {
         return Ok(None);
     };

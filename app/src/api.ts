@@ -407,7 +407,7 @@ export interface ReceiveReport {
 export interface TransferView {
   clouds: CloudFolder[];
   settings: TransferSettings;
-  /** The Patch Pilot Transfers folder in use, if the folder picked is there. */
+  /** The transfers folder in use, if the folder picked is there. */
   dir: string | null;
   sendable: Sendable[];
   /** Big files this machine needs. */
@@ -478,8 +478,10 @@ export interface BackupReport {
 export interface BackupView {
   clouds: CloudFolder[];
   settings: BackupSettings;
-  /** The Patch Pilot Backup folder in use, if the folder picked is there. */
+  /** The backup folder in use, if the folder picked is there. */
   dir: string | null;
+  /** Machines to update before backups move into the one Patch Pilot folder (decision #130). */
+  one_folder_waiting: string[];
   /** "owner/name" while backups and syncing go through a GitHub repo (decision #73). */
   github: string | null;
   /** How far a long GitHub sync has got, while one runs. */

@@ -314,7 +314,7 @@ fn this_os() -> Os {
 }
 
 /// Place what's new or changed in linked machines' latest backups in `dir`
-/// (`Patch Pilot Backup`) on this machine (`this`), as described above.
+/// (the backup folder) on this machine (`this`), as described above.
 /// `state` is updated; the caller saves it.
 pub fn sync_in(
     store: &mut Store,

@@ -1,22 +1,26 @@
 //! Back up everything (decision #67): every user-owned file Patch Pilot
 //! tracks on this machine (Reaper templates, FX chains, scripts, themes, key
 //! maps and menus, Ableton templates and settings, plug-in presets) and the
-//! Installer Vault's index go into `Patch Pilot Backup` in a cloud folder the
+//! Installer Vault's index go into `Patch Pilot/Backup` in a cloud folder the
 //! user picks (the same list as the big-file hand-off, decision #64), or any
 //! folder. Patch Pilot never talks to the cloud service: its app syncs it.
+//! (Before decision #130 the folder was `Patch Pilot Backup`; see
+//! [`crate::layout`] for how one becomes the other.)
 //!
 //! The layout is meant to be read by a person:
 //!
 //! ```text
-//! Patch Pilot Backup/
-//!   Studio PC/
-//!     Files/Reaper/FXChains/Vocal Bus.RfxChain     the latest copy of each file
-//!     Files/Ableton/User Library/Templates/...
-//!     Files/Presets/FabFilter presets/...
-//!     Files/Installer Vault/vault.json
-//!     Versions/2026-10-26 02.48.38/Reaper/...      copies a later backup replaced
-//!     Backups/2026-10-26 02.48.38.json             what each backup held
-//!     README.txt
+//! Patch Pilot/
+//!   Backup/
+//!     Studio PC/
+//!       Files/Reaper/FXChains/Vocal Bus.RfxChain   the latest copy of each file
+//!       Files/Ableton/User Library/Templates/...
+//!       Files/Presets/FabFilter presets/...
+//!       Files/Installer Vault/vault.json
+//!       Versions/2026-10-26 02.48.38/Reaper/...    copies a later backup replaced
+//!       Backups/2026-10-26 02.48.38.json           what each backup held
+//!       README.txt
+//!   Transfers/                                     big files on their way (decision #64)
 //! ```
 //!
 //! Each backup copies only files that changed since the last one; the copy
@@ -43,7 +47,9 @@ use serde::{Deserialize, Serialize};
 use crate::bring::{self, FileToBring};
 use crate::restore::{ChangeSet, FileChange, apply_changes};
 
-/// The folder Patch Pilot keeps inside the folder the user picked.
+/// The folder Patch Pilot kept inside the folder the user picked before
+/// `Patch Pilot/Backup` (decision #130), and still keeps in app-data for
+/// GitHub and the home network.
 pub const FOLDER_NAME: &str = "Patch Pilot Backup";
 const SETTINGS_FILE: &str = "backup.json";
 /// [`Backup::format`]; a newer one is listed but not restored.
@@ -75,6 +81,10 @@ pub struct BackupSettings {
     /// place new and changed files from linked machines' backups here.
     #[serde(default)]
     pub keep_in_sync: bool,
+    /// Which place inside `folder` is in use (decision #130); set by
+    /// [`crate::layout::settle_backup`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<crate::layout::Layout>,
 }
 
 impl BackupSettings {
@@ -98,14 +108,22 @@ pub fn save_settings(app_dir: &Path, settings: &BackupSettings) -> Result<(), St
     write_atomic(&app_dir.join(SETTINGS_FILE), &json)
 }
 
-/// `Patch Pilot Backup` inside the folder picked; `None` until one is picked
-/// or while it's gone (signed out, a drive not connected).
+/// Where backups are inside the folder picked: `Patch Pilot/Backup`, or
+/// `Patch Pilot Backup` while a linked machine still runs a version that
+/// only knows that one (see [`crate::layout`]). `None` until a folder is
+/// picked, while it's gone (signed out, a drive not connected), or while a
+/// linked machine's move of this machine's backups is still arriving.
 pub fn backup_dir(settings: &BackupSettings) -> Option<PathBuf> {
-    settings
-        .folder
-        .as_ref()
-        .filter(|f| f.is_dir())
-        .map(|f| f.join(FOLDER_NAME))
+    let folder = settings.folder.as_ref().filter(|f| f.is_dir())?;
+    if !crate::layout::applies(settings) {
+        return Some(folder.join(FOLDER_NAME));
+    }
+    crate::layout::dir(
+        folder,
+        settings.layout.as_ref(),
+        FOLDER_NAME,
+        crate::layout::new_backup(folder),
+    )
 }
 
 /// One file in a backup.
@@ -148,6 +166,10 @@ pub struct Backup {
     /// machines don't take its copies of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_synced: Vec<String>,
+    /// [`crate::layout::ONE_FOLDER`] from a Patch Pilot that knows the one
+    /// `Patch Pilot` folder (decision #130); older versions leave it out.
+    #[serde(default)]
+    pub layout: u32,
     /// The machine's folder in the backup.
     #[serde(skip)]
     pub folder: PathBuf,
@@ -216,7 +238,7 @@ impl SkippedFile {
     }
 }
 
-/// Back up this machine (`this`) into `dir` (`Patch Pilot Backup`), from its
+/// Back up this machine (`this`) into `dir` (the backup folder), from its
 /// latest scan, plus the Installer Vault's index in `vault_root`.
 pub fn back_up(
     store: &Store,
@@ -274,7 +296,9 @@ pub fn back_up_with(
     let same_list = prev.as_ref().is_some_and(|p| {
         let a: HashSet<_> = p.files.iter().map(|f| (&f.path, &f.hash)).collect();
         let b: HashSet<_> = current.iter().map(|(f, _)| (&f.path, &f.hash)).collect();
-        a == b && p.not_synced == not_synced
+        // A backup from before the one folder is made again, so linked
+        // machines learn this one knows it.
+        a == b && p.not_synced == not_synced && p.layout >= crate::layout::ONE_FOLDER
     });
     let files_dir = folder.join(FILES);
     let all_there = current.iter().all(|(f, _)| {
@@ -336,6 +360,7 @@ pub fn back_up_with(
         files: current.into_iter().map(|(f, _)| f).collect(),
         scan,
         not_synced: not_synced.to_vec(),
+        layout: crate::layout::ONE_FOLDER,
         folder: folder.clone(),
     };
     let json = serde_json::to_vec_pretty(&backup).map_err(|e| e.to_string())?;
@@ -556,6 +581,23 @@ pub(crate) fn stamps(folder: &Path) -> Vec<String> {
         .unwrap_or_default();
     out.sort();
     out
+}
+
+/// Whose a machine folder's newest backup is, and what it knows.
+#[derive(Deserialize)]
+pub(crate) struct Head {
+    pub made_at: i64,
+    pub machine_id: String,
+    pub machine_name: String,
+    #[serde(default)]
+    pub layout: u32,
+}
+
+/// The newest backup in `folder`, without its file list.
+pub(crate) fn latest_head(folder: &Path) -> Option<Head> {
+    let stamp = stamps(folder).pop()?;
+    let bytes = std::fs::read(folder.join(BACKUPS).join(format!("{stamp}.json"))).ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 fn read_backup(folder: &Path, stamp: &str) -> Option<Backup> {
@@ -1327,9 +1369,15 @@ mod tests {
             folder: Some(tmp.path().to_owned()),
             auto: true,
             keep_in_sync: false,
+            layout: None,
         };
         save_settings(tmp.path(), &s).unwrap();
         assert_eq!(load_settings(tmp.path()), s);
+        assert_eq!(
+            backup_dir(&s),
+            Some(tmp.path().join("Patch Pilot").join("Backup"))
+        );
+        std::fs::create_dir(tmp.path().join(FOLDER_NAME)).unwrap();
         assert_eq!(backup_dir(&s), Some(tmp.path().join(FOLDER_NAME)));
     }
 

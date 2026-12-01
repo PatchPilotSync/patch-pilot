@@ -211,7 +211,7 @@ export function FolderPicker({
         {hint ?? (
           <>
             Pick a cloud folder to carry them, the same service on each machine. They go in a{" "}
-            <span className="font-medium">Patch Pilot Transfers</span> folder there.
+            <span className="font-medium">Patch Pilot</span> folder there.
           </>
         )}
       </p>

@@ -1,6 +1,6 @@
 //! Big-file hand-off (decision #64): Bring over files too big for the relay
 //! travel through a folder the user's own cloud app keeps in step:
-//! `Patch Pilot Transfers` in the Dropbox, OneDrive, Google Drive, iCloud
+//! `Patch Pilot/Transfers` in the Dropbox, OneDrive, Google Drive, iCloud
 //! Drive, Box, pCloud, Sync.com or MEGA folder each machine picks, or any
 //! folder (a NAS share). Patch Pilot never talks to those services: their
 //! apps sync the folder.
@@ -21,7 +21,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::bring::{self, FileToBring};
 
-/// The folder Patch Pilot keeps inside the user's cloud folder.
+/// The folder Patch Pilot kept inside the user's cloud folder before
+/// `Patch Pilot/Transfers` (decision #130).
 pub const FOLDER_NAME: &str = "Patch Pilot Transfers";
 /// Only small user-owned files (rule 2): restore points keep files up to this.
 pub const MAX_TRANSFER_BYTES: u64 = 64 * 1024 * 1024;
@@ -233,6 +234,10 @@ pub struct TransferSettings {
     /// The cloud folder picked (one service can have several accounts) or,
     /// for [`CUSTOM`], any folder, such as a NAS share.
     pub folder: Option<PathBuf>,
+    /// Which place inside `folder` is in use (decision #130); set by
+    /// [`crate::layout::settle_transfers`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<crate::layout::Layout>,
 }
 
 pub fn load_settings(app_dir: &Path) -> TransferSettings {
@@ -250,15 +255,18 @@ pub fn save_settings(app_dir: &Path, settings: &TransferSettings) -> Result<(), 
     std::fs::rename(&tmp, app_dir.join(SETTINGS_FILE)).map_err(|e| e.to_string())
 }
 
-/// Where transfers go on this machine: `Patch Pilot Transfers` inside the
-/// folder picked. `None` until one is picked, or while it's gone (a cloud
-/// app signed out, a NAS not mounted).
+/// Where transfers go on this machine inside the folder picked: `Patch
+/// Pilot/Transfers`, or `Patch Pilot Transfers` while that's there (see
+/// [`crate::layout`]). `None` until a folder is picked, or while it's gone
+/// (a cloud app signed out, a NAS not mounted).
 pub fn transfer_dir(settings: &TransferSettings) -> Option<PathBuf> {
-    settings
-        .folder
-        .as_ref()
-        .filter(|f| f.is_dir())
-        .map(|f| f.join(FOLDER_NAME))
+    let folder = settings.folder.as_ref().filter(|f| f.is_dir())?;
+    crate::layout::dir(
+        folder,
+        settings.layout.as_ref(),
+        FOLDER_NAME,
+        crate::layout::new_transfers(folder),
+    )
 }
 
 /// The name a file travels under, e.g. `3f2a9c1e04b7d5a6-Huge.ffp`: the same
@@ -468,7 +476,7 @@ pub fn receive(
             continue;
         }
         let label = format!(
-            "Brought over {} file{} through {FOLDER_NAME}",
+            "Brought over {} file{} through the cloud folder",
             files.len(),
             if files.len() == 1 { "" } else { "s" }
         );
@@ -1038,9 +1046,15 @@ mod tests {
         let s = TransferSettings {
             service: Some(CUSTOM.into()),
             folder: Some(tmp.path().to_owned()),
+            layout: None,
         };
         save_settings(tmp.path(), &s).unwrap();
         assert_eq!(load_settings(tmp.path()), s);
+        assert_eq!(
+            transfer_dir(&s),
+            Some(tmp.path().join("Patch Pilot").join("Transfers"))
+        );
+        std::fs::create_dir(tmp.path().join(FOLDER_NAME)).unwrap();
         assert_eq!(transfer_dir(&s), Some(tmp.path().join(FOLDER_NAME)));
         let gone = TransferSettings {
             folder: Some(tmp.path().join("unmounted")),
