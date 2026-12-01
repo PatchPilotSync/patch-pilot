@@ -357,7 +357,7 @@ mod tests {
         assert!(daw_watched(&store, "laptop", Daw::Reaper).unwrap());
     }
 
-    /// Ignore reaches "templates are missing plug-ins" (decision #128): the
+    /// Ignore reaches "templates are missing plug-ins" (decision #131): the
     /// plug-in a template lacks, or the template itself, here and in Get Up
     /// To Speed.
     #[test]

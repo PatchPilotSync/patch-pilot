@@ -36,7 +36,7 @@ pub fn template_readiness(machine: &Manifest) -> Vec<TemplateReadiness> {
 
 /// [`template_readiness`] through the machine's target (its profile plus
 /// what was ignored there, `Store::target_for`), so Ignore reaches templates
-/// too (decision #128): a template the target leaves out isn't listed, and a
+/// too (decision #131): a template the target leaves out isn't listed, and a
 /// plug-in it leaves out isn't asked for. That is a Primary Rig product with
 /// every item excluded, or any product excluded by name, which is how a
 /// plug-in that's installed nowhere gets ignored. Pass aligned manifests.

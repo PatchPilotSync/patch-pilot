@@ -1174,7 +1174,7 @@ function TemplatesNotice({
   const anyOutside = apps.some((a) => a.plugins.some((n) => !n.row));
   const who = data.machine.is_this_machine ? "this machine doesn't have" : `${data.machine.name} doesn't have`;
   const on = data.machine.is_this_machine ? "on this machine" : `on ${data.machine.name}`;
-  // Ignoring is by plug-in (decision #128): the templates stay checked, and
+  // Ignoring is by plug-in (decision #131): the templates stay checked, and
   // a plug-in they start using later still shows up here.
   const ignorePlugins = (label: string, plugins: NeededPlugin[]) =>
     ignore.rules(label, productRules(plugins.map((n) => n.id)));
