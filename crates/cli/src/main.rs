@@ -392,7 +392,7 @@ fn diff(db: Option<PathBuf>, cmp: CompareArgs, all: bool) -> Result<(), String> 
         &needed,
         &patchpilot_parity::ScoreWeights::default(),
     );
-    let readiness = patchpilot_parity::template_readiness(&machine_m);
+    let readiness = patchpilot_parity::target_readiness(&golden_m, &profile, &machine_m);
     print!(
         "{}",
         report::render(&golden_m, &machine_m, &profile, &score, &readiness, all)

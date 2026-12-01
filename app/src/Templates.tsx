@@ -49,6 +49,7 @@ export function TemplateLine({
   template: t,
   here,
   extra,
+  actions,
   className = "",
   onError,
 }: {
@@ -57,6 +58,8 @@ export function TemplateLine({
   here: boolean;
   /** Dim text before the link, e.g. "needs 2". */
   extra?: ReactNode;
+  /** Buttons after the text, e.g. Ignore; the line is a `group` for hover. */
+  actions?: ReactNode;
   className?: string;
   onError: (message: string) => void;
 }) {
@@ -66,6 +69,7 @@ export function TemplateLine({
     <li className={`group flex h-6 items-center gap-2 rounded-[5px] hover:bg-sel/50 ${className}`} title={t.path ?? t.name}>
       <span className="max-w-[70%] shrink-0 truncate">{info.label}</span>
       <span className="min-w-0 flex-1 truncate text-[11px] text-dim">{where}</span>
+      {actions}
       {extra && <span className="shrink-0 whitespace-nowrap text-[11px] text-dim">{extra}</span>}
       {here && t.path && (
         <button
