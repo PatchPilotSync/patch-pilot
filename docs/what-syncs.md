@@ -30,7 +30,7 @@ that lost is saved in a restore point first, so History brings it back. Two
 copies changed in the same second go to the Primary Rig's machine. Settings >
 What syncs > "When a file changed on two machines" can make the Primary Rig's
 copy always win, or ask each time as before. A machine on a version before
-0.4.60 doesn't say when its files changed; files changed on both wait until
+0.4.61 doesn't say when its files changed; files changed on both wait until
 it's updated.
 
 Files too big for the link (up to 64 MB each) send themselves through the

@@ -267,7 +267,7 @@ pub struct SyncReport {
     pub settled: usize,
     /// Files changed on two machines that can't settle yet: the other
     /// machine's backup doesn't say when its copies changed (it runs a
-    /// Patch Pilot from before 0.4.60).
+    /// Patch Pilot from before 0.4.61).
     pub undecided: usize,
 }
 
@@ -1852,7 +1852,7 @@ mod tests {
         let (pc, _mac, dir, blobs) = both_edit(tmp.path(), &mut store, &mut states, 7_000, 6_000);
         let [pc_state, _] = &mut states;
 
-        // Asking (as before 0.4.60): the file waits on the user.
+        // Asking (as before 0.4.61): the file waits on the user.
         let r = sync_in(&mut store, &blobs, "pc", &dir, pc_state, 4).unwrap();
         assert_eq!((r.new_conflicts, pc_state.conflicts.len()), (1, 1), "{r:?}");
         // With the rule on, it settles: the PC's later edit stays.
