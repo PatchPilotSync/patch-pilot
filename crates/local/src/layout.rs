@@ -265,13 +265,13 @@ pub fn settle_transfers(
         });
     let old = folder.join(transfer::FOLDER_NAME);
     let mut result = Ok(());
-    if !layout.one_folder {
-        if !old.is_dir() {
-            layout.one_folder = true;
-        } else if rig().is_some_and(|r| r.mover) && before_move() {
-            result = move_all(&old, &new_transfers(&folder));
-            layout.one_folder = result.is_ok();
-        }
+    if !old.is_dir() {
+        layout.one_folder = true;
+    } else if rig().is_some_and(|r| r.mover) && before_move() {
+        // Also an old folder made again since (a file sent while the
+        // folders were moving): what's in it joins the new one.
+        result = move_all(&old, &new_transfers(&folder));
+        layout.one_folder |= result.is_ok();
     }
     settings.layout = Some(layout);
     result
@@ -322,7 +322,7 @@ fn move_all(old: &Path, new: &Path) -> Result<(), String> {
     if !new.exists() {
         let parent = new.parent().ok_or("no parent folder")?;
         std::fs::create_dir_all(parent).map_err(|e| failed(parent, e))?;
-        return std::fs::rename(old, new).map_err(|e| failed(old, e));
+        return rename(old, new).map_err(|e| failed(old, e));
     }
     let entries: Vec<PathBuf> = std::fs::read_dir(old)
         .map_err(|e| failed(old, e))?
@@ -338,7 +338,7 @@ fn move_all(old: &Path, new: &Path) -> Result<(), String> {
         if to.exists() {
             left |= !OS_FILES.iter().any(|f| name == *f);
         } else {
-            std::fs::rename(&from, &to).map_err(|e| failed(&from, e))?;
+            rename(&from, &to).map_err(|e| failed(&from, e))?;
         }
     }
     if !left {
@@ -348,6 +348,22 @@ fn move_all(old: &Path, new: &Path) -> Result<(), String> {
         let _ = std::fs::remove_dir(old);
     }
     Ok(())
+}
+
+/// `std::fs::rename`, tried again shortly if it's refused: on Windows a
+/// folder can't be renamed while something has a file in it open without
+/// sharing (a sync app mid-upload, a watcher still letting go).
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(e) if tries < 3 && e.kind() == std::io::ErrorKind::PermissionDenied => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            done => return done,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -635,6 +651,13 @@ mod tests {
             "big"
         );
         assert!(!old.exists());
+        // A file that landed in an old folder made again joins the rest.
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("fedcba9876543210-Late.ffp"), "late").unwrap();
+        settle_transfers(&mut t, &mut || Some(ready.clone()), &mut || true).unwrap();
+        assert!(new.join("fedcba9876543210-Late.ffp").is_file());
+        assert!(!old.exists());
+        assert_eq!(transfer::transfer_dir(&t), Some(new.clone()));
         // A machine that finds the old folder gone uses the new one.
         let mut other = TransferSettings {
             layout: None,
