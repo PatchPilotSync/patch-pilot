@@ -44,7 +44,10 @@ jobs:
 
   msrv:
     name: MSRV (rust-version in Cargo.toml)
-    runs-on: macos-latest
+    # Not on a Mac: GitHub's Apple silicon runners are short, and a job that
+    # waits about 15 minutes for one is cancelled ("not acquired by Runner"),
+    # which turns the run red. This check only needs a compiler.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.88
