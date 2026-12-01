@@ -451,8 +451,10 @@ pub(crate) fn comparison(
             )
         })
         .collect();
+    // A set, not the list: a rig can have ten thousand suggestions.
+    let open: BTreeSet<&str> = suggested.iter().map(String::as_str).collect();
     let suggested_ignored = patchpilot_parity::suggestions(&comparison)
-        .filter(|r| !suggested.contains(&r.product_id.0))
+        .filter(|r| !open.contains(r.product_id.0.as_str()))
         .map(|r| r.product_id.0.clone())
         .collect();
     let ignores = patchpilot_local::ignore::views(store, id, Some(&golden.manifest))?;
@@ -606,5 +608,56 @@ mod tests {
         let c = comparison(&store, &laptop.machine.id, None).unwrap();
         assert_eq!(c.comparison.score, 100);
         assert_eq!(c.machine.profile.unwrap().name, "Travel");
+    }
+
+    /// A big rig as the Primary machine: 1,500 plug-ins saved as the Primary
+    /// Rig, then 11,000 Reaper scripts the app began tracking afterwards
+    /// (Joshua's PC, 2026-12-01). Compare must still open at once.
+    fn big(extra: usize) -> Manifest {
+        let mut products = Vec::new();
+        let mut items = Vec::new();
+        for p in 0..1_500 {
+            products.push(format!(
+                r#"{{"canonical_id":"vendor{v}-product{p}","vendor":"Vendor {v}","name":"Product {p}"}}"#,
+                v = p % 40
+            ));
+            items.push(format!(
+                r#"{{"kind":"plugin","product_id":"vendor{v}-product{p}","format":"vst3","platform":"windows","path":{{"logical":{{"root":"VST3_SYSTEM","rel":"Vendor {v}/Product {p}.vst3"}}}},"confidence":"high","version":"1.{p}.0"}}"#,
+                v = p % 40
+            ));
+        }
+        for n in 0..extra {
+            let rel = format!("Scripts/Pack {}/Folder {}/script {n}.lua", n % 60, n % 700);
+            products.push(format!(
+                r#"{{"canonical_id":"reaper-script/{rel}","vendor":"","name":"{rel}"}}"#
+            ));
+            items.push(format!(
+                r#"{{"kind":"daw_asset","product_id":"reaper-script/{rel}","platform":"windows","path":{{"logical":{{"root":"REAPER_RESOURCES","rel":"{rel}"}}}},"content_hash":"blake3:{n:0>64x}","size":2048,"mtime":1790000000,"platform_portable":true,"confidence":"high"}}"#
+            ));
+        }
+        let json = format!(
+            r#"{{"schema_version":1,"machine":{{"id":"pc","name":"Windows PC","os":"windows","arch":"x86_64","path_map":{{"os":"windows","roots":{{}}}}}},"generated_at":{extra},"products":[{}],"items":[{}]}}"#,
+            products.join(","),
+            items.join(",")
+        );
+        Manifest::from_json(&json).expect("synthetic manifest")
+    }
+
+    #[test]
+    fn primary_machine_with_thousands_of_new_files_compares_fast() {
+        let mut store = Store::open_in_memory().unwrap();
+        let saved = big(0);
+        patchpilot_local::save_scan(&mut store, &saved).unwrap();
+        store.save_golden(&saved, Some("pc"), None, 1).unwrap();
+        patchpilot_local::save_scan(&mut store, &big(11_000)).unwrap();
+
+        let start = std::time::Instant::now();
+        let c = comparison(&store, "pc", Some("pc")).unwrap();
+        let took = start.elapsed();
+        assert!(c.machine.golden_source);
+        assert_eq!(c.suggested.len(), 11_000);
+        assert!(c.suggested_ignored.is_empty());
+        // About a second unoptimised; anything quadratic in the files takes far longer.
+        assert!(took < std::time::Duration::from_secs(15), "took {took:?}");
     }
 }

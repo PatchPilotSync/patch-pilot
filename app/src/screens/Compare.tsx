@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   addToGolden,
   bringFiles,
@@ -351,25 +351,45 @@ export function Compare({ view, focus, chosen, onChoose, onRescan, onError }: Pr
   }, [selected]);
 
   // A rescan or sync reloads `view`; the open row, checklist and folders stay as they are.
-  // Comparing a big rig takes a while, so an older request (another machine, or
-  // before a refresh) can finish last; only the latest one may land.
+  // Comparing a big rig takes a while and `view` can reload many times
+  // meanwhile (a sync landing, a rescan, drive space): starting over each
+  // time meant the comparison never arrived on a busy rig. So one runs at a
+  // time per machine, its answer always lands if that machine is still
+  // picked, and one more runs afterwards if anything changed in between.
+  const picked = useRef(selected);
+  picked.current = selected;
+  const running = useRef<{ id: string; again: boolean } | null>(null);
+  const compareNow = useCallback(
+    (id: string) => {
+      const inFlight = running.current;
+      if (inFlight?.id === id) {
+        inFlight.again = true;
+        return;
+      }
+      const mine = { id, again: false };
+      running.current = mine;
+      setRefreshing(true);
+      compareMachine(id)
+        .then(
+          (d) => {
+            lastComparison.set(d.machine.id, d);
+            if (picked.current === id) setData(d);
+          },
+          (e) => picked.current === id && onError(String(e)),
+        )
+        .finally(() => {
+          // Another machine was picked meanwhile; its own run reports.
+          if (running.current !== mine) return;
+          running.current = null;
+          if (mine.again && picked.current === id) compareNow(id);
+          else setRefreshing(false);
+        });
+    },
+    [onError],
+  );
   useEffect(() => {
-    if (!selected || view.golden_version === null) return;
-    let current = true;
-    setRefreshing(true);
-    compareMachine(selected)
-      .then(
-        (d) => {
-          lastComparison.set(d.machine.id, d);
-          if (current) setData(d);
-        },
-        (e) => current && onError(String(e)),
-      )
-      .finally(() => current && setRefreshing(false));
-    return () => {
-      current = false;
-    };
-  }, [selected, view, onError]);
+    if (selected && view.golden_version !== null) compareNow(selected);
+  }, [selected, view, compareNow]);
 
   return (
     <div className="flex h-full min-h-0">
@@ -400,7 +420,15 @@ export function Compare({ view, focus, chosen, onChoose, onRescan, onError }: Pr
           <Empty text="Make a Primary Rig first. Scan your main machine and choose Make Primary." />
         ) : !data ? (
           selected ? (
-            <Loading text="Comparing with the Primary Rig…" compact />
+            <Loading
+              text={
+                // The Primary Rig was saved from this one: nothing to compare it "with".
+                card?.golden_source
+                  ? `Checking what changed ${card.is_this_machine ? "here" : `on ${card.name}`} since Primary Rig v${view.golden_version} was saved…`
+                  : "Comparing with the Primary Rig…"
+              }
+              compact
+            />
           ) : (
             <Empty text="No machines yet." />
           )
@@ -560,13 +588,22 @@ function MachineItem({
 }
 
 /** What the score lost to, in points off 100. Reasons worth under a point fold into one line. */
-function ReasonList({ score, reasons }: { score: number; reasons: Reason[] }) {
+function ReasonList({
+  score,
+  reasons,
+  since,
+}: {
+  score: number;
+  reasons: Reason[];
+  /** On the Primary machine: the version saved from it, which the reasons are changes since. */
+  since?: number;
+}) {
   const big = reasons.filter((r) => Math.round(r.points) >= 1);
   const small = reasons.filter((r) => Math.round(r.points) < 1);
   return (
     <div className="flex flex-col gap-0.5 text-xs text-dim">
       <p className="text-[11px]" title="Each item weighs by kind; anything a template needs counts three times as much.">
-        Why {score}, not 100
+        {since === undefined ? `Why ${score}, not 100` : `Changed since v${since} was saved, so ${score}, not 100`}
       </p>
       <ul className="flex flex-wrap gap-x-3 gap-y-0.5">
         {big.map((r) => {
@@ -583,6 +620,55 @@ function ReasonList({ score, reasons }: { score: number; reasons: Reason[] }) {
           Under a point each: {small.map((r) => r.text).join(", ")}
         </p>
       )}
+    </div>
+  );
+}
+
+/**
+ * "Update Primary Rig" at the top of the Primary machine's comparison. It
+ * changes what every machine is measured against, so it asks once first.
+ */
+function UpdatePrimary({
+  name,
+  next,
+  busy,
+  onUpdate,
+}: {
+  name: string;
+  next: number;
+  busy: boolean;
+  onUpdate: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  if (!asking)
+    return (
+      <Button
+        disabled={busy}
+        onClick={() => setAsking(true)}
+        className="shrink-0"
+        title={`Saves ${name}'s latest scan as Primary Rig v${next}, for every linked machine.`}
+      >
+        Update Primary Rig
+      </Button>
+    );
+  return (
+    <div className="flex min-w-0 shrink items-center gap-1.5">
+      <span className="min-w-0 truncate text-[11px] text-dim" title={`Every linked machine is then compared with v${next}.`}>
+        Save {name}'s latest scan as v{next}?
+      </span>
+      <Button variant="quiet" onClick={() => setAsking(false)} className="shrink-0">
+        Cancel
+      </Button>
+      <Button
+        disabled={busy}
+        onClick={() => {
+          setAsking(false);
+          onUpdate();
+        }}
+        className="shrink-0"
+      >
+        Save v{next}
+      </Button>
     </div>
   );
 }
@@ -658,6 +744,9 @@ function Diff({
       return next;
     });
   const hasWork = c.rows.some((r) => ["missing", "incomplete", "outdated"].includes(r.state));
+  // Anything a new Primary Rig version from this machine would change.
+  const changed = c.rows.some((r) => r.state !== "in_parity" && r.state !== "not_applicable");
+  const here = machine.is_this_machine ? "here" : `on ${machine.name}`;
 
   return (
     <div className="flex flex-col pb-6">
@@ -668,13 +757,26 @@ function Diff({
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-sm font-semibold">{machine.name}</h1>
           <p className="truncate text-xs text-dim">
-            vs Primary Rig v{data.golden_version}
-            {machine.golden_source ? " (saved from this machine)" : ""} ·{" "}
-            {machine.profile ? `${machine.profile.name} profile` : "whole rig"} · scanned {timeAgo(machine.scanned_at)}
+            {machine.golden_source
+              ? `Primary machine · what changed ${here} since Primary Rig v${data.golden_version} was saved`
+              : `vs Primary Rig v${data.golden_version}`}{" "}
+            · {machine.profile ? `${machine.profile.name} profile` : "whole rig"} · scanned {timeAgo(machine.scanned_at)}
             {refreshing && " · updating…"}
           </p>
         </div>
+        {/* On the Primary machine a difference is usually a change to keep, so that leads. */}
+        {machine.golden_source && changed && (
+          <>
+            {hasWork && machine.is_this_machine && (
+              <Button variant="link" onClick={onPlan} className="shrink-0">
+                Get Up To Speed
+              </Button>
+            )}
+            <UpdatePrimary name={machine.name} next={data.golden_version + 1} busy={suggest.busy} onUpdate={suggest.update} />
+          </>
+        )}
         {hasWork &&
+          !machine.golden_source &&
           (machine.is_this_machine ? (
             <Button onClick={onPlan}>Get Up To Speed</Button>
           ) : (
@@ -704,11 +806,25 @@ function Diff({
                 />
               ))}
             </div>
-            <ReasonList score={c.score} reasons={c.reasons} />
+            <ReasonList
+              score={c.score}
+              reasons={c.reasons}
+              since={machine.golden_source ? data.golden_version : undefined}
+            />
           </div>
         ) : (
           <div className="p-1">
-            <Notice tone="ok" icon="check" text={<span className="text-ok">At parity with the Primary Rig.</span>} />
+            <Notice
+              tone="ok"
+              icon="check"
+              text={
+                <span className="text-ok">
+                  {machine.golden_source
+                    ? `Everything in Primary Rig v${data.golden_version} is still ${here}, unchanged.`
+                    : "At parity with the Primary Rig."}
+                </span>
+              }
+            />
           </div>
         )}
 
@@ -843,7 +959,9 @@ function Diff({
 
         {shownStates.map((s) => {
           const all = rows.filter((r) => r.state === s);
-          const subs = subGroups(all);
+          // A folded section builds nothing: "Not in v3 yet" can hold ten thousand rows.
+          const shown = filtered || folders.isOpen(s);
+          const subs = shown ? subGroups(all) : null;
           const [glyph, tone] = STATE_TILE[s];
           return (
             <Folder
@@ -856,7 +974,7 @@ function Diff({
               onToggle={() => folders.toggle(s)}
             >
               <div className="pb-1">
-                {subs ? (
+                {!shown ? null : subs ? (
                   subs.map(([name, rs]) => {
                     const id = `${s}/${name}`;
                     return (
@@ -875,7 +993,7 @@ function Diff({
                           </>
                         }
                       >
-                        {name === REAPER_FILES ? (
+                        {!folders.isOpen(id) ? null : name === REAPER_FILES ? (
                           <FolderTree
                             node={buildTree(rs, reaperDirs, id)}
                             folders={folders}
@@ -1168,16 +1286,42 @@ function versionPair(r: ComparisonRow): string {
  * machine "Not in Primary" reads as missing from itself: say "not in v<n> yet" instead.
  */
 function stateLabel(s: ParityState, m: MachineCard, version: number): string {
-  if (m.golden_source && s === "extra") return `Not in v${version} yet`;
-  return STATE_LABEL[s];
+  if (!m.golden_source) return STATE_LABEL[s];
+  // Every difference on the Primary machine is a change since its version was saved.
+  switch (s) {
+    case "extra":
+      return `Not in v${version} yet`;
+    case "missing":
+      return `Gone since v${version}`;
+    case "modified":
+      return `Changed since v${version}`;
+    case "newer_than_golden":
+      return `Updated since v${version}`;
+    case "outdated":
+      return `Older than in v${version}`;
+    default:
+      return STATE_LABEL[s];
+  }
 }
 
 function stateHint(s: ParityState, m: MachineCard, version: number): string {
-  if (m.golden_source && s === "extra")
-    return `Here, but not in Primary Rig v${version}: added after it was saved, or a kind of file Patch Pilot started tracking since. Doesn't affect the score.`;
-  if (m.golden_source && s === "modified") return `Changed here after Primary Rig v${version} was saved.`;
-  if (m.golden_source && s === "newer_than_golden") return `Updated here after Primary Rig v${version} was saved.`;
-  return STATE_HINT[s];
+  if (!m.golden_source) return STATE_HINT[s];
+  const saved = `Primary Rig v${version} was saved`;
+  const here = m.is_this_machine ? "here" : `on ${m.name}`;
+  switch (s) {
+    case "extra":
+      return `${m.is_this_machine ? "Here" : `On ${m.name}`}, but not in Primary Rig v${version}: added after it was saved, or a kind of file Patch Pilot started tracking since. Doesn't affect the score.`;
+    case "missing":
+      return `Removed or moved after ${saved}. Put it back, or update the Primary Rig to leave it out.`;
+    case "modified":
+      return `Changed ${here} after ${saved}.`;
+    case "newer_than_golden":
+      return `Updated ${here} after ${saved}.`;
+    case "outdated":
+      return `An older version than when ${saved}.`;
+    default:
+      return STATE_HINT[s];
+  }
 }
 
 /** "Propose to Primary Rig" (M9): add or ignore what a machine has that the Primary Rig doesn't. */
@@ -1214,22 +1358,35 @@ function SuggestionsNotice({
 }) {
   const [open, setOpen] = useState(false);
   const folders = useFolders("suggestions");
-  const rows = data.comparison.rows.filter((r) => data.suggested.includes(r.product_id));
-  const ignored = data.comparison.rows.filter((r) => data.suggested_ignored.includes(r.product_id));
+  // Worked out once per comparison, not per redraw: a rig can have ten
+  // thousand of these (every Reaper script since the Primary Rig was saved),
+  // and looking each row up in a list froze the window for a second a time.
+  const { rows, ignored, groups } = useMemo(() => {
+    const suggested = new Set(data.suggested);
+    const hidden = new Set(data.suggested_ignored);
+    const rows: ComparisonRow[] = [];
+    const ignored: ComparisonRow[] = [];
+    // By kind, then by unit: a script package or all of ReaPack is one row.
+    const groups = new Map<SuggestionGroup, Map<string, ComparisonRow[]>>();
+    for (const r of data.comparison.rows) {
+      if (hidden.has(r.product_id)) ignored.push(r);
+      if (!suggested.has(r.product_id)) continue;
+      rows.push(r);
+      const u = data.suggestion_units[r.product_id] ?? { group: "other", key: r.product_id, label: r.name };
+      const units = groups.get(u.group) ?? new Map<string, ComparisonRow[]>();
+      const unit = units.get(u.key);
+      if (unit) unit.push(r);
+      else units.set(u.key, [r]);
+      groups.set(u.group, units);
+    }
+    return { rows, ignored, groups };
+  }, [data]);
   if (!rows.length)
     return ignored.length ? (
       <div className="px-2 py-1">
         <IgnoredSuggestions rows={ignored} suggest={suggest} />
       </div>
     ) : null;
-  // By kind, then by unit: a script package or all of ReaPack is one row.
-  const groups = new Map<SuggestionGroup, Map<string, ComparisonRow[]>>();
-  for (const r of rows) {
-    const u = data.suggestion_units[r.product_id] ?? { group: "other", key: r.product_id, label: r.name };
-    const units = groups.get(u.group) ?? new Map<string, ComparisonRow[]>();
-    units.set(u.key, [...(units.get(u.key) ?? []), r]);
-    groups.set(u.group, units);
-  }
   const order = data.machine.suggestion_groups.map(([g]) => g);
   const n = data.machine.suggestions;
   const firstRows = [...(groups.get(order[0])?.values() ?? [])][0] ?? [];
@@ -1320,12 +1477,16 @@ function SuggestionsNotice({
         )}
       </div>
       <ul className="-mx-2">
-        {order.map((g) => {
+        {/* Built only while it shows: thousands of rows, and this redraws with everything else. */}
+        {(open ? order : []).map((g) => {
           const units = [...(groups.get(g) ?? new Map<string, ComparisonRow[]>()).entries()];
-          const singles = units.filter(([, rs]) => rs.length === 1 && !isReapack(rs[0].product_id)).map(([, rs]) => rs[0]);
-          const multi = units.filter(([, rs]) => rs.length > 1 || isReapack(rs[0].product_id));
-          const sub = singles.length > FLAT_MAX ? subGroups(singles) : null;
           const count = data.machine.suggestion_groups.find(([x]) => x === g)?.[1] ?? units.length;
+          const shown = folders.isOpen(g);
+          const singles = shown
+            ? units.filter(([, rs]) => rs.length === 1 && !isReapack(rs[0].product_id)).map(([, rs]) => rs[0])
+            : [];
+          const multi = shown ? units.filter(([, rs]) => rs.length > 1 || isReapack(rs[0].product_id)) : [];
+          const sub = singles.length > FLAT_MAX ? subGroups(singles) : null;
           return (
             <li key={g}>
               <Folder
@@ -1354,7 +1515,7 @@ function SuggestionsNotice({
                             open={folders.isOpen(`${g}/${vendor}`)}
                             onToggle={() => folders.toggle(`${g}/${vendor}`)}
                           >
-                            {vendor === REAPER_FILES ? (
+                            {!folders.isOpen(`${g}/${vendor}`) ? null : vendor === REAPER_FILES ? (
                               <FolderTree
                                 node={buildTree(rs, reaperDirs, `${g}/files`)}
                                 folders={folders}
