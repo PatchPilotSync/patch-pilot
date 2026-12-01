@@ -7,9 +7,9 @@
 2. **Bring over what's missing.** On a machine that's behind, Get Up To Speed's
    Bring over step copies the Primary Rig's templates, scripts, themes and
    presets it lacks, each with the files it needs.
-3. **Turn on Keep Files in Sync on every machine** (Sync & backup on This
-   machine, or Settings): pick the same cloud folder, GitHub repo or home
-   network on each. From then on the files below follow on their own.
+3. **Turn on Keep Files in Sync on every machine** (Settings, or Sync & backup
+   under Advanced on This machine): pick the same cloud folder, GitHub repo or
+   home network on each. From then on the files below follow on their own.
 4. **Choose what syncs** per machine in Settings, if a machine should keep some
    kind of file its own.
 
@@ -20,6 +20,22 @@ machine and Settings walks through the same steps and shows which are done
 With **Keep Files in Sync** on, each machine backs up after every change and
 places what's new, changed or renamed on its linked machines (decisions #70,
 #74, #77). Every placement is a restore point that History can undo.
+
+## A file changed on two machines
+
+It settles itself (decision #128). By default **the newest copy wins**: both
+machines read when each copy last changed from the two backups, so they reach
+the same answer, and the machine whose copy lost takes the other one. The copy
+that lost is saved in a restore point first, so History brings it back. Two
+copies changed in the same second go to the Primary Rig's machine. Settings >
+What syncs > "When a file changed on two machines" can make the Primary Rig's
+copy always win, or ask each time as before. A machine on a version before
+0.4.60 doesn't say when its files changed; files changed on both wait until
+it's updated.
+
+Files too big for the link (up to 64 MB each) send themselves through the
+cloud folder, up to 2 GB at a time, once a folder is picked. Settings can turn
+that off, and then This machine asks before sending.
 
 ## Syncs on its own
 

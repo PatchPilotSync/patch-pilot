@@ -43,14 +43,16 @@ pub enum From {
     Backup,
     /// A keep-in-sync look about to read the folder (holding its lock).
     Look,
+    /// A look at the transfer folder about to start (holding its lock).
+    Transfers,
     /// Anything else.
     Other,
 }
 
 /// Settle which folders are in use. Quiet on errors (a file in use, a
 /// folder not there): everything stays where it was and the next backup or
-/// look tries again. Folders only move while no backup and no look (or
-/// Sync with) is using them.
+/// look tries again. Folders only move while no backup, no look (or Sync
+/// with) and no hand-off is using them.
 pub fn settle(app: &AppHandle, from: From) {
     let state = app.state::<Waiting>();
     let Ok(_one) = state.running.lock() else {
@@ -70,7 +72,9 @@ pub fn settle(app: &AppHandle, from: From) {
     let mut let_go = false;
     let mut before_move = || {
         let backing_up = from != From::Backup && crate::backup::running(app);
-        if backing_up || (from != From::Look && crate::autosync::busy(app)) {
+        let looking = from != From::Look && crate::autosync::busy(app);
+        let transferring = from != From::Transfers && crate::transfer::busy();
+        if backing_up || looking || transferring {
             return false;
         }
         let_go = true;

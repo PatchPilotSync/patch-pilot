@@ -439,6 +439,7 @@ mod tests {
             files: Vec::new(),
             scan,
             not_synced: Vec::new(),
+            times: true,
             layout: 0,
             folder: PathBuf::new(),
         };

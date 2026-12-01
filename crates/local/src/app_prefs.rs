@@ -24,6 +24,22 @@ pub enum Rescan {
     Manual,
 }
 
+/// What happens to a file changed both here and on a linked machine since
+/// they last matched (decision #128). Either way the copy that loses is
+/// saved in a restore point on its machine first, so History can undo it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BothChanged {
+    /// The copy changed most recently is kept on every machine.
+    #[default]
+    Newest,
+    /// The Primary Rig's machine's copy is kept; between two other
+    /// machines, the newest.
+    Primary,
+    /// Nothing is replaced until the user picks a copy, file by file.
+    Ask,
+}
+
 /// Hours of the day (local time, 0-23) when no notification shows. `from`
 /// may be after `to`, e.g. 22 to 8 overnight; equal hours mean none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +82,11 @@ pub struct AppPrefs {
     pub extra_folders: Vec<ExtraFolder>,
     /// Forget restore points older than this many days; `None` keeps them all.
     pub restore_days: Option<u32>,
+    /// How a file changed on two machines is settled.
+    pub both_changed: BothChanged,
+    /// Send big files linked machines need through the cloud folder without
+    /// asking, while they fit [`crate::transfer::AUTO_SEND_BYTES`].
+    pub send_big_files: bool,
 }
 
 impl Default for AppPrefs {
@@ -79,6 +100,8 @@ impl Default for AppPrefs {
             window_at_login: false,
             extra_folders: Vec::new(),
             restore_days: None,
+            both_changed: BothChanged::Newest,
+            send_big_files: true,
         }
     }
 }

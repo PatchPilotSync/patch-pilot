@@ -4,6 +4,25 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
+## 0.4.61 - 2026-12-01
+
+### Improved
+
+- **One Patch Pilot folder in your cloud folder.** Backups and big files now go in a single "Patch Pilot" folder, with "Backup" and "Transfers" inside it, instead of "Patch Pilot Backup" and "Patch Pilot Transfers" side by side. Patch Pilot moves the folders you already have on its own, once every linked machine has this version and has backed up once. Until then everything keeps working where it is, and Sync & backup says which machine it's waiting for. The folders are renamed in place, so nothing is copied, deleted or uploaded again. If you sync through GitHub or your home network, an older "Patch Pilot Backup" folder left in your cloud folder moves into the same place.
+
+## 0.4.60 - 2026-12-01
+
+### New
+
+- **This machine is much simpler.** It now shows one line that says whether everything's in sync, and under it only the things that really need you. Everything that was there before (the Primary Rig, Sync & backup, plug-in updates, all plug-ins, drives, preset folders, duplicate presets, vendor apps, Share Rig Report) is one click away under **Advanced**, which stays open or closed the way you left it.
+- **Files changed on two machines sort themselves out.** Patch Pilot no longer asks you to pick a copy file by file. The newest copy wins on both machines, and the copy it replaces is saved first, so History can bring it back. Files it asked about before settle the same way. Both machines need this version for that, so update each one; until then those files simply wait and nothing asks. If you'd rather the Primary Rig's copy always wins, or want to be asked like before, choose that in Settings under What syncs.
+- **Big files send themselves.** Files your other machines need that are too big for the link now go through your cloud folder on their own, up to 2 GB at a time, instead of waiting for you to press Send. You can turn that off in Settings under What syncs.
+
+### Improved
+
+- The tray popover only lists what this machine needs. Your other machines still show their score there, and a click opens them in the full window.
+- Sync & backup is shorter: the long explanation is folded behind "How syncing works", and a short list shows which files settled on their own and whose copy was kept.
+
 ## 0.4.59 - 2026-11-09
 
 ### Fixed
