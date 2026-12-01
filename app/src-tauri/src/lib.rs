@@ -13,6 +13,7 @@ mod duplicates;
 mod github;
 mod history;
 mod lan;
+mod layout;
 mod mac_keys;
 mod realign;
 mod reaper;
@@ -85,6 +86,7 @@ pub fn run() {
             alerts::setup(app);
             catalog::setup(app);
             vault::setup(app);
+            layout::setup(app);
             transfer::setup(app);
             backup::setup(app);
             autosync::setup(app);

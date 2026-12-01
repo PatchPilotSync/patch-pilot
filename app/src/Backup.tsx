@@ -889,6 +889,13 @@ function Details({
         )}
       </div>
       {view.lan && <LanMachines lan={view.lan} />}
+      {view.one_folder_waiting.length > 0 && (
+        <p className="text-[11px] text-dim">
+          Backups and transfers move into one <span className="font-medium">Patch Pilot</span> folder once{" "}
+          {view.one_folder_waiting.join(" and ")} {view.one_folder_waiting.length === 1 ? "has" : "have"} updated Patch
+          Pilot and backed up. Nothing is copied again.
+        </p>
+      )}
       {last && (
         <p className="text-[11px] text-dim">
           {last.unchanged
@@ -953,8 +960,8 @@ function Skipped({ files, onError }: { files: SkippedFile[]; onError: (e: string
 function BackupHint() {
   return (
     <>
-      Pick where backups go. Patch Pilot keeps them in a <span className="font-medium">Patch Pilot Backup</span> folder
-      there, one folder per machine, and never deletes them.
+      Pick where backups go. Patch Pilot keeps them in a <span className="font-medium">Patch Pilot</span> folder there,
+      one folder per machine inside it, and never deletes them.
     </>
   );
 }
@@ -964,7 +971,7 @@ export function SyncHint() {
   return (
     <>
       Which cloud service do you use? Pick the same one on each machine. New and changed templates, scripts and presets
-      go through a <span className="font-medium">Patch Pilot Backup</span> folder there and land on your linked
+      go through a <span className="font-medium">Patch Pilot</span> folder there and land on your linked
       machines on their own.
     </>
   );

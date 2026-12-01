@@ -327,7 +327,7 @@ function MethodStep({
           preferred={backup.settings.folder ?? backup.transfer_folder}
           onChoose={chooseFolder}
           onCancel={cloud ? () => setChanging(false) : undefined}
-          hint="Pick the same service on each machine. Patch Pilot keeps a Patch Pilot Backup folder there."
+          hint="Pick the same service on each machine. Patch Pilot keeps one Patch Pilot folder there."
         />
       )
     ) : answers.method === "github" && backup ? (
