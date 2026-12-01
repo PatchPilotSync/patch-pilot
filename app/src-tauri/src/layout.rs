@@ -95,12 +95,10 @@ pub fn settle(app: &AppHandle, from: From) {
             .filter(|d| d.is_dir())
             .map(|d| layout::rig(&d, &this, &linked, now))
     };
-    let _ = layout::settle_transfers(&mut transfers, &mut rig, &mut before_move);
+    let _ = layout::settle_transfers(&mut transfers, &backups, &mut rig, now, &mut before_move);
     if transfers != was && transfer::save_settings(&dir, &transfers).is_ok() {
         changed = true;
     }
-    // Backups left in the cloud folder from before they went elsewhere.
-    let _ = layout::tidy_old_backup(&backups, &transfers, &mut rig, now);
 
     let names_changed = state.names.lock().is_ok_and(|mut w| {
         let differs = *w != names;

@@ -39,6 +39,9 @@ const SETTLE_SECS: i64 = 15 * 60;
 /// A machine that isn't linked and hasn't backed up for this long is taken
 /// to be gone: its folder moves with the rest.
 const RECENT_SECS: i64 = 30 * 24 * 60 * 60;
+/// How long a machine waits for the one whose turn it is to move the
+/// transfers before doing it itself.
+const TAKEOVER_SECS: i64 = 24 * 60 * 60;
 /// Files an OS leaves in a folder; they don't keep an emptied one.
 const OS_FILES: [&str; 3] = [".DS_Store", "desktop.ini", "Thumbs.db"];
 
@@ -55,8 +58,9 @@ pub struct Layout {
     /// on their way to the new one.
     #[serde(default)]
     pub moving: bool,
-    /// When the old folder was first seen gone with this machine's backups
-    /// not at the new place yet.
+    /// For backups: when the old folder was first seen gone with this
+    /// machine's backups not at the new place yet. For transfers: when
+    /// every machine was first seen ready with another one due to move.
     #[serde(default)]
     pub waiting_since: Option<i64>,
 }
@@ -242,14 +246,23 @@ fn settle_backup_in(
     Ok(Vec::new())
 }
 
-/// Work out which transfer folder this machine uses. The old one moves into
-/// the one folder when `rig` (from this machine's backups, wherever they
-/// are kept; only asked for when there's an old folder) says every linked
-/// machine is ready and this machine moves folders; without backups
-/// there's no telling, and an old folder stays.
+/// Work out which transfer folder this machine uses, and tidy the picked
+/// folder. The old transfers folder moves into the one folder when `rig`
+/// (from this machine's backups, wherever they are kept; only asked for
+/// when there's something to move) says every linked machine is ready and
+/// it's this machine's turn; without backups there's no telling, and an old
+/// folder stays.
+///
+/// A `Patch Pilot Backup` left beside the transfers from before this
+/// machine's backups (`backups`) went somewhere else (GitHub, the home
+/// network, another folder) joins the one folder too, as `Patch
+/// Pilot/Backup`, once the transfers are there and nothing has backed up
+/// into it for a month.
 pub fn settle_transfers(
     settings: &mut TransferSettings,
+    backups: &BackupSettings,
     rig: &mut dyn FnMut() -> Option<Rig>,
+    now: i64,
     before_move: &mut dyn FnMut() -> bool,
 ) -> Result<(), String> {
     let Some(folder) = settings.folder.clone().filter(|f| f.is_dir()) else {
@@ -263,54 +276,76 @@ pub fn settle_transfers(
             folder: folder.clone(),
             ..Layout::default()
         });
-    let old = folder.join(transfer::FOLDER_NAME);
-    let mut result = Ok(());
-    if !old.is_dir() {
-        layout.one_folder = true;
-    } else if rig().is_some_and(|r| r.mover) && before_move() {
-        // Also an old folder made again since (a file sent while the
-        // folders were moving): what's in it joins the new one.
-        result = move_all(&old, &new_transfers(&folder));
-        layout.one_folder |= result.is_ok();
-    }
+    let result = settle_transfers_in(&folder, &mut layout, backups, rig, now, before_move);
     settings.layout = Some(layout);
     result
 }
 
-/// A `Patch Pilot Backup` left beside the transfers from before this
-/// machine's backups went somewhere else (GitHub, the home network, another
-/// folder) joins the one folder too, as `Patch Pilot/Backup`: once the
-/// transfers are there, nothing has backed up into it for a month, and
-/// `rig` says every linked machine is ready and this machine moves folders.
-/// True if it moved.
-pub fn tidy_old_backup(
+fn settle_transfers_in(
+    folder: &Path,
+    layout: &mut Layout,
     backups: &BackupSettings,
-    transfers: &TransferSettings,
     rig: &mut dyn FnMut() -> Option<Rig>,
     now: i64,
-) -> Result<bool, String> {
-    let Some(folder) = transfers.folder.as_ref().filter(|f| f.is_dir()) else {
-        return Ok(false);
+    before_move: &mut dyn FnMut() -> bool,
+) -> Result<(), String> {
+    let old = folder.join(transfer::FOLDER_NAME);
+    let left = left_backup(folder, backups, now);
+    if !old.is_dir() {
+        layout.one_folder = true;
+        if left.is_none() {
+            layout.waiting_since = None;
+            return Ok(());
+        }
+    }
+    let Some(rig) = rig() else {
+        layout.waiting_since = None;
+        return Ok(());
     };
-    let settled = transfers
-        .layout
-        .as_ref()
-        .is_some_and(|l| l.one_folder && l.folder == *folder);
-    let in_use = applies(backups) && backups.folder.as_ref() == Some(folder);
+    if !my_turn(&rig, &mut layout.waiting_since, now) {
+        return Ok(());
+    }
+    // Also an old folder made again since (a file sent while the folders
+    // were moving): what's in it joins the new one.
+    if old.is_dir() {
+        if !before_move() {
+            return Ok(());
+        }
+        move_all(&old, &new_transfers(folder))?;
+        layout.one_folder = true;
+    }
+    if let Some(left) = left {
+        move_all(&left, &new_backup(folder))?;
+    }
+    layout.waiting_since = None;
+    Ok(())
+}
+
+/// Whether this machine moves folders now: when nothing is waited for and
+/// it's the one that moves, or the one that moves hasn't for a day (it may
+/// be off, or not use this folder). `since` keeps when the wait began.
+fn my_turn(rig: &Rig, since: &mut Option<i64>, now: i64) -> bool {
+    if !rig.waiting.is_empty() {
+        *since = None;
+        return false;
+    }
+    rig.mover || now - *since.get_or_insert(now) >= TAKEOVER_SECS
+}
+
+/// A `Patch Pilot Backup` in `folder` (the transfers' folder) that this
+/// machine's backups don't use and nothing has backed up into for a month.
+fn left_backup(folder: &Path, backups: &BackupSettings, now: i64) -> Option<PathBuf> {
     let old = folder.join(backup::FOLDER_NAME);
-    if !settled || in_use || !old.is_dir() {
-        return Ok(false);
+    let in_use = applies(backups) && backups.folder.as_deref() == Some(folder);
+    if in_use || !old.is_dir() {
+        return None;
     }
     // Stamps are UTC times that sort as text.
     let cutoff = backup::stamp(now - RECENT_SECS);
     let recent = backup::subdirs(&old)
         .iter()
         .any(|f| backup::stamps(f).pop().is_some_and(|s| s >= cutoff));
-    if recent || !rig().is_some_and(|r| r.mover) {
-        return Ok(false);
-    }
-    move_all(&old, &new_backup(folder))?;
-    Ok(true)
+    (!recent).then_some(old)
 }
 
 /// Rename `old` to `new`. If `new` is already there, each thing in `old`
@@ -619,31 +654,46 @@ mod tests {
         assert_eq!(s.layout, None);
     }
 
+    const READY: Rig = Rig {
+        waiting: Vec::new(),
+        mover: true,
+    };
+
+    fn transfers(folder: &Path) -> TransferSettings {
+        TransferSettings {
+            service: Some("dropbox".into()),
+            folder: Some(folder.to_owned()),
+            layout: None,
+        }
+    }
+
+    /// Settle the transfers of a machine whose backups go to GitHub.
+    fn settle_t(t: &mut TransferSettings, rig: Option<Rig>, now: i64) {
+        let backups = BackupSettings {
+            service: Some(crate::github::SERVICE.into()),
+            folder: Some(PathBuf::from("app-data/GitHub")),
+            ..BackupSettings::default()
+        };
+        settle_transfers(t, &backups, &mut || rig.clone(), now, &mut || true).unwrap();
+    }
+
     #[test]
     fn transfers_follow_the_rig() {
         let tmp = tempfile::tempdir().unwrap();
         let old = tmp.path().join(transfer::FOLDER_NAME);
         std::fs::create_dir_all(&old).unwrap();
         std::fs::write(old.join("0123456789abcdef-Huge.ffp"), "big").unwrap();
-        let mut t = TransferSettings {
-            service: Some("dropbox".into()),
-            folder: Some(tmp.path().to_owned()),
-            layout: None,
-        };
+        let mut t = transfers(tmp.path());
         // No backups to tell from, or a machine not ready: it stays.
-        settle_transfers(&mut t, &mut || None, &mut || true).unwrap();
+        settle_t(&mut t, None, NOW);
         let waiting = Rig {
             waiting: vec!["MacBook".into()],
             mover: false,
         };
-        settle_transfers(&mut t, &mut || Some(waiting.clone()), &mut || true).unwrap();
+        settle_t(&mut t, Some(waiting), NOW);
         assert_eq!(transfer::transfer_dir(&t), Some(old.clone()));
         // Ready, and this machine moves.
-        let ready = Rig {
-            waiting: Vec::new(),
-            mover: true,
-        };
-        settle_transfers(&mut t, &mut || Some(ready.clone()), &mut || true).unwrap();
+        settle_t(&mut t, Some(READY), NOW);
         let new = new_transfers(tmp.path());
         assert_eq!(transfer::transfer_dir(&t), Some(new.clone()));
         assert_eq!(
@@ -654,18 +704,46 @@ mod tests {
         // A file that landed in an old folder made again joins the rest.
         std::fs::create_dir_all(&old).unwrap();
         std::fs::write(old.join("fedcba9876543210-Late.ffp"), "late").unwrap();
-        settle_transfers(&mut t, &mut || Some(ready.clone()), &mut || true).unwrap();
+        settle_t(&mut t, Some(READY), NOW);
         assert!(new.join("fedcba9876543210-Late.ffp").is_file());
         assert!(!old.exists());
         assert_eq!(transfer::transfer_dir(&t), Some(new.clone()));
         // A machine that finds the old folder gone uses the new one.
-        let mut other = TransferSettings {
-            layout: None,
-            ..t.clone()
-        };
+        let mut other = transfers(tmp.path());
         assert_eq!(transfer::transfer_dir(&other), Some(new.clone()));
-        settle_transfers(&mut other, &mut || panic!("no old folder"), &mut || true).unwrap();
+        settle_transfers(
+            &mut other,
+            &BackupSettings::default(),
+            &mut || panic!("no old folder"),
+            NOW,
+            &mut || true,
+        )
+        .unwrap();
         assert!(other.layout.unwrap().one_folder);
+    }
+
+    #[test]
+    fn a_machine_takes_over_when_the_one_due_to_move_doesnt() {
+        // The machine with the lowest ID may be off, or not use this folder.
+        let tmp = tempfile::tempdir().unwrap();
+        let old = tmp.path().join(transfer::FOLDER_NAME);
+        std::fs::create_dir_all(&old).unwrap();
+        let mut t = transfers(tmp.path());
+        let not_mine = Rig::default();
+        settle_t(&mut t, Some(not_mine.clone()), NOW);
+        settle_t(&mut t, Some(not_mine.clone()), NOW + TAKEOVER_SECS - 1);
+        assert!(old.is_dir());
+        // A machine that stops being ready starts the wait over.
+        let waiting = Rig {
+            waiting: vec!["MacBook".into()],
+            mover: false,
+        };
+        settle_t(&mut t, Some(waiting), NOW + TAKEOVER_SECS);
+        settle_t(&mut t, Some(not_mine.clone()), NOW + TAKEOVER_SECS + 1);
+        assert!(old.is_dir());
+        settle_t(&mut t, Some(not_mine), NOW + 2 * TAKEOVER_SECS + 1);
+        assert!(!old.exists());
+        assert_eq!(transfer::transfer_dir(&t), Some(new_transfers(tmp.path())));
     }
 
     #[test]
@@ -676,40 +754,35 @@ mod tests {
         // Backups went to GitHub a while ago; Dropbox still has the old ones.
         machine_at(&old, "Studio PC", PC, None, RECENT_SECS);
         std::fs::create_dir_all(cloud.join(transfer::FOLDER_NAME)).unwrap();
-        let backups = BackupSettings {
-            service: Some(crate::github::SERVICE.into()),
-            folder: Some(tmp.path().join("GitHub")),
-            ..BackupSettings::default()
-        };
-        let mut t = TransferSettings {
-            service: Some("dropbox".into()),
-            folder: Some(cloud.clone()),
-            layout: None,
-        };
-        let ready = || {
+        let mut t = transfers(&cloud);
+        // Not while a linked machine isn't ready.
+        settle_t(&mut t, None, NOW);
+        settle_t(
+            &mut t,
             Some(Rig {
-                waiting: Vec::new(),
-                mover: true,
-            })
-        };
-        let tidy = |t: &TransferSettings, rig: &mut dyn FnMut() -> Option<Rig>, now| {
-            tidy_old_backup(&backups, t, rig, now).unwrap()
-        };
-        // Not before the transfers are in the one folder, and not while a
-        // linked machine isn't ready.
-        assert!(!tidy(&t, &mut { ready }, NOW));
-        settle_transfers(&mut t, &mut { ready }, &mut || true).unwrap();
-        assert!(!tidy(&t, &mut || None, NOW));
-        assert!(!tidy(&t, &mut || Some(Rig::default()), NOW));
-        // Not while something still backs up into it.
-        assert!(!tidy(&t, &mut { ready }, 2 * RECENT_SECS - 60));
+                waiting: vec!["MacBook".into()],
+                mover: false,
+            }),
+            NOW,
+        );
+        assert!(old.is_dir() && !cloud.join(PARENT).exists());
+        // Not while something still backs up into it: only the transfers go.
+        settle_t(&mut t, Some(READY), 2 * RECENT_SECS - 60);
+        assert!(new_transfers(&cloud).is_dir());
+        assert!(old.is_dir());
         // Not when this machine's backups are in that folder: they move
         // with `settle_backup`.
-        let there = settings(&cloud);
-        assert!(!tidy_old_backup(&there, &t, &mut { ready }, NOW).unwrap());
+        settle_transfers(
+            &mut t,
+            &settings(&cloud),
+            &mut || Some(READY),
+            NOW,
+            &mut || true,
+        )
+        .unwrap();
         assert!(old.is_dir());
 
-        assert!(tidy(&t, &mut { ready }, NOW));
+        settle_t(&mut t, Some(READY), NOW);
         assert!(!old.exists());
         assert!(
             new_backup(&cloud)
@@ -717,7 +790,15 @@ mod tests {
                 .is_file()
         );
         assert!(new_transfers(&cloud).is_dir());
-        assert!(!tidy(&t, &mut || panic!("nothing left"), NOW));
+        // Nothing left to do: the rig isn't even read.
+        settle_transfers(
+            &mut t,
+            &BackupSettings::default(),
+            &mut || panic!("nothing left"),
+            NOW,
+            &mut || true,
+        )
+        .unwrap();
     }
 
     #[test]
