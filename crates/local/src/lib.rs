@@ -19,6 +19,7 @@ pub mod golden;
 pub mod ignore;
 pub mod lan;
 pub mod lan_diagnosis;
+pub mod layout;
 pub mod mac_keys;
 pub mod net_report;
 pub mod netinfo;

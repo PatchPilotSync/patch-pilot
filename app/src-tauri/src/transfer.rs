@@ -1,5 +1,5 @@
 //! Big-file hand-off (decision #64): Bring over files too big for the relay
-//! go through `Patch Pilot Transfers` in a cloud folder each machine picks.
+//! go through `Patch Pilot/Transfers` in a cloud folder each machine picks.
 //! This machine sends what others need when the user says so, and places
 //! what it needs on its own as it arrives (watched, not polled), then cleans
 //! up. The logic lives in `patchpilot_local::transfer`.
@@ -31,7 +31,7 @@ pub struct TransferView {
     /// Cloud folders found on this machine, in list order.
     pub clouds: Vec<CloudFolder>,
     pub settings: TransferSettings,
-    /// The `Patch Pilot Transfers` folder in use, if the folder picked is there.
+    /// The transfers folder in use, if the folder picked is there.
     pub dir: Option<String>,
     /// Big files linked machines need that this machine can send.
     pub sendable: Vec<Sendable>,
@@ -65,6 +65,13 @@ fn settings() -> Result<TransferSettings, String> {
     Ok(transfer::load_settings(&app_dir()?))
 }
 
+/// Let go of the transfer folder, so it can be renamed (decision #130).
+pub(crate) fn unwatch(app: &AppHandle) {
+    if let Ok(mut slot) = app.state::<Watch>().0.lock() {
+        *slot = None;
+    }
+}
+
 pub(crate) fn rewatch(app: &AppHandle) {
     let dir = settings().ok().as_ref().and_then(transfer_dir);
     let state = app.state::<Watch>();
@@ -80,13 +87,21 @@ pub(crate) fn rewatch(app: &AppHandle) {
     *slot = patchpilot_local::watch_folder_flat(dir, QUIET, move || receive_now(&handle)).ok();
 }
 
+/// Held while a look at the transfer folder runs.
+static LOOKING: Mutex<()> = Mutex::new(());
+
+/// A look is sending, placing or cleaning up in the transfer folder now.
+pub(crate) fn busy() -> bool {
+    LOOKING.try_lock().is_err()
+}
+
 /// Send what other machines asked for, place what's arrived and clean up.
 /// Errors are kept quiet: the next change or scan tries again.
 fn receive_now(app: &AppHandle) {
     // One look at a time: the watcher, a scan and the view can all ask at
     // once, and two looks would copy the same big file side by side.
-    static LOOKING: Mutex<()> = Mutex::new(());
     let _one = LOOKING.lock().unwrap_or_else(|e| e.into_inner());
+    crate::layout::settle(app, crate::layout::From::Transfers);
     let Ok((report, sent)) = receive() else {
         return;
     };
@@ -216,6 +231,7 @@ pub async fn set_transfer_folder(
     let settings = TransferSettings {
         folder: service.as_ref().and(folder).map(Into::into),
         service,
+        layout: None,
     };
     transfer::save_settings(&app_dir()?, &settings)?;
     rewatch(&app);

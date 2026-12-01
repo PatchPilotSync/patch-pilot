@@ -1,6 +1,6 @@
 //! Back up everything (decision #67): this machine's templates, scripts,
-//! themes, settings, presets and Installer Vault index go into `Patch Pilot
-//! Backup` in a cloud folder it picks, by hand or after every changed scan,
+//! themes, settings, presets and Installer Vault index go into `Patch
+//! Pilot/Backup` in a cloud folder it picks, by hand or after every changed scan,
 //! and any machine can restore one, onto a fresh machine with nothing linked
 //! too. The logic lives in `patchpilot_local::backup`.
 
@@ -38,8 +38,11 @@ struct Backups(Mutex<BackupState>);
 pub struct BackupView {
     pub clouds: Vec<CloudFolder>,
     pub settings: BackupSettings,
-    /// The `Patch Pilot Backup` folder in use, if the folder picked is there.
+    /// The backup folder in use, if the folder picked is there.
     pub dir: Option<String>,
+    /// Machines to update before backups move into the one `Patch Pilot`
+    /// folder (decision #130), by name.
+    pub one_folder_waiting: Vec<String>,
     /// `owner/name` while the backup folder is a GitHub repo's copy.
     pub github: Option<String>,
     /// How far a long GitHub sync has got, while one runs.
@@ -82,6 +85,11 @@ pub fn setup(app: &AppHandle) {
     std::thread::spawn(move || auto_back_up(&handle));
 }
 
+/// A backup is writing the backup folder now.
+pub(crate) fn running(app: &AppHandle) -> bool {
+    app.state::<Backups>().0.lock().is_ok_and(|s| s.running)
+}
+
 fn settings() -> Result<BackupSettings, String> {
     Ok(backup::load_settings(&app_dir()?))
 }
@@ -107,6 +115,7 @@ fn run(app: &AppHandle) -> Result<BackupReport, String> {
         }
         s.running = true;
     }
+    crate::layout::settle(app, crate::layout::From::Backup);
     let result = back_up();
     if let Ok(mut s) = state.0.lock() {
         s.running = false;
@@ -203,6 +212,7 @@ pub async fn backup_view(app: AppHandle) -> Result<BackupView, String> {
             .folder
             .map(|f| f.to_string_lossy().into_owned()),
         dir: dir.map(|d| d.to_string_lossy().into_owned()),
+        one_folder_waiting: crate::layout::waiting(&app),
         settings,
         sets,
         this_machine: this,
@@ -226,6 +236,12 @@ pub async fn set_backup_folder(
         ..settings()?
     };
     backup::save_settings(&app_dir()?, &settings)?;
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::layout::settle(&handle, crate::layout::From::Other)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     // One cloud folder for everything: big files go through it too, unless
     // this machine already picked a folder for them.
     let mut transfers = transfer::load_settings(&app_dir()?);
