@@ -46,7 +46,7 @@ import { IgnoreButton, IgnoredNotice, pathRules, productRules, useIgnores } from
 import { bringSummary, isReaperScript, isTemplate, Needs } from "../bring";
 import { OtherFormatsNote, ProgressEdge, StepExtras, StepList, useQuickSteps, type Actions } from "./Setup";
 import { formatSize } from "./VaultTriage";
-import { TemplateLine } from "../Templates";
+import { TemplateLine, templateInfo } from "../Templates";
 import { DiskList, DiskSummary, LowDiskNotice } from "../Disks";
 import { ReaperExtensionsNotice } from "../ReaperExtensions";
 import { ReaperStartupNotice } from "../ReaperStartup";
@@ -238,6 +238,8 @@ function DiffRow({
 interface IgnoreRows {
   busy: boolean;
   run: (label: string, rows: ComparisonRow[]) => void;
+  /** The same for things with no row: a plug-in or template named by a template's notice. */
+  rules: (label: string, rules: Matcher[]) => void;
 }
 
 /** What to ignore for these rows: Reaper files by path (a folder as one), ReaPack as a whole, the rest by product. */
@@ -700,14 +702,17 @@ function Diff({
   const { machine, comparison: c } = data;
   const [ignoring, setIgnoring] = useState(false);
   // `data-changed` reloads the comparison without what was ignored.
+  const ignoreRules = (label: string, rules: Matcher[]) => {
+    if (!rules.length) return;
+    setIgnoring(true);
+    ignoreItems(machine.id, label, rules)
+      .catch((e) => onError(String(e)))
+      .finally(() => setIgnoring(false));
+  };
   const ignore: IgnoreRows = {
     busy: ignoring,
-    run: (label, rs) => {
-      setIgnoring(true);
-      ignoreItems(machine.id, label, rowRules(rs))
-        .catch((e) => onError(String(e)))
-        .finally(() => setIgnoring(false));
-    },
+    run: (label, rs) => ignoreRules(label, rowRules(rs)),
+    rules: ignoreRules,
   };
   const [states, setStates] = useState<Set<ParityState>>(new Set());
   const [vendor, setVendor] = useState("");
@@ -894,7 +899,14 @@ function Diff({
             </p>
           )}
 
-          <TemplatesNotice data={data} selected={selected} onSelect={onSelect} onPlan={onPlan} onError={onError} />
+          <TemplatesNotice
+            data={data}
+            selected={selected}
+            onSelect={onSelect}
+            onPlan={onPlan}
+            ignore={ignore}
+            onError={onError}
+          />
           <SuggestionsNotice data={data} selected={selected} onSelect={onSelect} suggest={suggest} />
           <IgnoredNotice
             ignores={data.ignores}
@@ -1106,12 +1118,14 @@ function TemplatesNotice({
   selected,
   onSelect,
   onPlan,
+  ignore,
   onError,
 }: {
   data: MachineComparison;
   selected: ComparisonRow | null;
   onSelect: (r: ComparisonRow) => void;
   onPlan: () => void;
+  ignore: IgnoreRows;
   onError: (e: string) => void;
 }) {
   const c = data.comparison;
@@ -1159,6 +1173,14 @@ function TemplatesNotice({
   const anyInGolden = apps.some((a) => a.plugins.some((n) => n.row));
   const anyOutside = apps.some((a) => a.plugins.some((n) => !n.row));
   const who = data.machine.is_this_machine ? "this machine doesn't have" : `${data.machine.name} doesn't have`;
+  const on = data.machine.is_this_machine ? "on this machine" : `on ${data.machine.name}`;
+  // Ignoring is by plug-in (decision #128): the templates stay checked, and
+  // a plug-in they start using later still shows up here.
+  const ignorePlugins = (label: string, plugins: NeededPlugin[]) =>
+    ignore.rules(label, productRules(plugins.map((n) => n.id)));
+  const everyPlugin = [...new Map(apps.flatMap((a) => a.plugins).map((n) => [n.id, n])).values()];
+  const allLabel = `${plural(p, "plug-in")} that templates use`;
+  const allTitle = `Stop asking for ${p === 1 ? "this plug-in" : `these ${p} plug-ins`} ${on}. Templates that use ${p === 1 ? "it" : "them"} no longer count as missing anything. Undo under "ignored" below.`;
   return (
     <Notice
       tone="warn"
@@ -1169,19 +1191,32 @@ function TemplatesNotice({
           {t === 1 ? `template is missing ${p === 1 ? "a plug-in" : "plug-ins"}` : "templates are missing plug-ins"}
         </span>
       }
+      actions={
+        <IgnoreButton disabled={ignore.busy} title={allTitle} onIgnore={() => ignorePlugins(allLabel, everyPlugin)} />
+      }
       open={open}
       onToggle={() => setOpen(!open)}
     >
       <div className="flex flex-wrap items-center gap-x-2">
         <p className="min-w-[12rem] flex-1 text-dim">
           They'd open with empty plug-in slots.
-          {anyOutside && " Only plug-ins in the Primary Rig count in the score."}
+          {anyOutside && " Only plug-ins in the Primary Rig count in the score."} Ignore a plug-in or a template to
+          stop being asked about it.
         </p>
         {anyInGolden && (
           <Button variant="link" onClick={onPlan} className="-ml-2 h-6 shrink-0 px-2">
             {data.machine.is_this_machine ? "Open Up To Speed" : "See its checklist"}
           </Button>
         )}
+        <Button
+          variant="quiet"
+          disabled={ignore.busy}
+          title={allTitle}
+          onClick={() => ignorePlugins(allLabel, everyPlugin)}
+          className="h-6 shrink-0 px-2"
+        >
+          Ignore all
+        </Button>
       </div>
       <div className="-mx-2">
         {apps.map((a) => (
@@ -1193,7 +1228,21 @@ function TemplatesNotice({
             // A lone app needs no extra click.
             open={apps.length === 1 || folders.isOpen(a.app)}
             onToggle={() => folders.toggle(a.app)}
-            badges={<span className="shrink-0 text-[11px] text-dim">{plural(a.templates, "template")}</span>}
+            // The count sits after Ignore, as on the plug-in lines below, so the counts line up.
+            actions={
+              <>
+                {apps.length > 1 && (
+                  <IgnoreButton
+                    disabled={ignore.busy}
+                    title={`Stop asking for the plug-ins ${a.app} templates use ${on}.`}
+                    onIgnore={() =>
+                      ignorePlugins(`${plural(a.plugins.length, "plug-in")} that ${a.app} templates use`, a.plugins)
+                    }
+                  />
+                )}
+                <span className="shrink-0 text-[11px] text-dim">{plural(a.templates, "template")}</span>
+              </>
+            }
           >
             <ul className="flex flex-col">
               {a.plugins.map((n, i) => (
@@ -1201,6 +1250,13 @@ function TemplatesNotice({
                   heading={!n.row && (i === 0 || a.plugins[i - 1].row) ? "Not in the Primary Rig" : undefined}
                   key={n.id}
                   plugin={n}
+                  on={on}
+                  busy={ignore.busy}
+                  onIgnore={() => ignorePlugins(n.vendor ? `${n.name} (${n.vendor})` : n.name, [n])}
+                  onIgnoreTemplate={(tpl) => {
+                    const info = templateInfo(tpl.name);
+                    ignore.rules(`${info.label} (${info.kind})`, productRules([tpl.product_id]));
+                  }}
                   here={data.machine.is_this_machine}
                   open={folders.isOpen(`${a.app}/${n.id}`)}
                   onToggle={() => {
@@ -1224,39 +1280,68 @@ function NeededPluginRow({
   plugin: n,
   heading,
   here,
+  on,
   open,
   onToggle,
   selected,
+  busy,
+  onIgnore,
+  onIgnoreTemplate,
   onError,
 }: {
   plugin: NeededPlugin;
   /** A divider label above this row. */
   heading?: string;
   here: boolean;
+  /** "on this machine" / "on Travel Laptop", for the Ignore hints. */
+  on: string;
   open: boolean;
   onToggle: () => void;
   selected: boolean;
+  busy: boolean;
+  onIgnore: () => void;
+  onIgnoreTemplate: (t: TemplateReadiness) => void;
   onError: (e: string) => void;
 }) {
   return (
     <li>
       {heading && <p className="pb-0.5 pl-5 pt-1.5 text-[11px] text-dim">{heading}</p>}
-      <button
-        onClick={onToggle}
-        aria-expanded={open}
-        className={`flex h-6 w-full items-center gap-1.5 rounded-[5px] pl-5 pr-2 text-left ${selected ? "bg-sel" : "hover:bg-sel/50"}`}
-      >
-        <Chevron open={open} />
-        <span className="max-w-[70%] shrink-0 truncate">{n.name}</span>
-        <span className="min-w-0 flex-1 truncate text-dim">{n.vendor}</span>
+      <div className={`group flex h-6 items-center gap-1.5 rounded-[5px] pr-2 ${selected ? "bg-sel" : "hover:bg-sel/50"}`}>
+        <button
+          onClick={onToggle}
+          aria-expanded={open}
+          className="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-5 text-left"
+        >
+          <Chevron open={open} />
+          <span className="max-w-[70%] shrink-0 truncate">{n.name}</span>
+          <span className="min-w-0 flex-1 truncate text-dim">{n.vendor}</span>
+        </button>
+        <IgnoreButton
+          disabled={busy}
+          title={`Stop asking for ${n.name} ${on}. Templates that use it no longer count as missing it.`}
+          onIgnore={onIgnore}
+        />
         <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-dim">
           {plural(n.templates.length, "template")}
         </span>
-      </button>
+      </div>
       {open && (
         <ul className="pb-1">
           {n.templates.map((t) => (
-            <TemplateLine key={t.product_id} template={t} here={here} className="pl-9 pr-2" onError={onError} />
+            <TemplateLine
+              key={t.product_id}
+              template={t}
+              here={here}
+              className="pl-9 pr-2"
+              actions={
+                <IgnoreButton
+                  disabled={busy}
+                  title={`Stop checking this template ${on}, whatever it's missing.`}
+                  onIgnore={() => onIgnoreTemplate(t)}
+                />
+              }
+              onError={onError}
+            />
           ))}
         </ul>
       )}

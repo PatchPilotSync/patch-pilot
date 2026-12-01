@@ -27,7 +27,7 @@ import { FilesGuide } from "../FilesGuide";
 import { ReaperExtras } from "../ReaperExtras";
 import { IgnoreButton, IgnoredNotice, productRules, useIgnores } from "../Ignore";
 import { AppButton } from "./Compare";
-import { TemplateLine } from "../Templates";
+import { TemplateLine, templateInfo } from "../Templates";
 import {
   Button,
   Folder,
@@ -345,6 +345,17 @@ function Progress({
                   here
                   extra={`needs ${t.missing.length} plug-in${t.missing.length === 1 ? "" : "s"}`}
                   className="px-2"
+                  actions={
+                    <IgnoreButton
+                      title="Stop checking this template on this machine, whatever it's missing."
+                      onIgnore={() => {
+                        const info = templateInfo(t.name);
+                        ignoreItems(null, `${info.label} (${info.kind})`, productRules([t.product_id])).catch((e) =>
+                          onError(String(e)),
+                        );
+                      }}
+                    />
+                  }
                   onError={onError}
                 />
               ))}

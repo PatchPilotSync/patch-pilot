@@ -2,12 +2,13 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use patchpilot_core::{
-    ItemKind, MachineInfo, Manifest, Os, PathMap, PluginFormat, PortablePath, Product, ProductId,
-    TargetProfile,
+    ItemKind, MachineInfo, Manifest, Matcher, Os, PathMap, PluginFormat, PortablePath, Product,
+    ProductId, ProfileRule, RuleAction, TargetProfile,
 };
 use patchpilot_parity::reaper::{PluginRef, REAPER_RESOURCES, template_items};
 use patchpilot_parity::{
-    ParityState, ScoreWeights, align_products, required_products, score_machine, template_readiness,
+    ParityState, ScoreWeights, TemplateReadiness, align_products, required_products, score_machine,
+    target_readiness, template_readiness,
 };
 
 fn resource_dir() -> PathBuf {
@@ -213,4 +214,72 @@ fn unknown_vendor_requirements_align() {
         laptop.items[0].requires,
         [ProductId::from("acme-audio/acme-comp")]
     );
+}
+
+/// A target that leaves these out, as Ignore does (`Store::target_for`).
+fn ignoring(matchers: Vec<Matcher>) -> TargetProfile {
+    TargetProfile {
+        rules: matchers
+            .into_iter()
+            .map(|matcher| ProfileRule {
+                action: RuleAction::Exclude,
+                matcher,
+            })
+            .collect(),
+        ..TargetProfile::default()
+    }
+}
+
+#[test]
+fn an_ignored_plugin_is_no_longer_asked_for_by_templates() {
+    let all_but_comp: Vec<_> = ALL.iter().copied().filter(|n| *n != "Acme Comp").collect();
+    let m = machine(&all_but_comp);
+    let golden = machine(ALL);
+    let comp = ProductId::from("acme-audio/acme-comp");
+    let not_ready = |r: &[TemplateReadiness]| r.iter().filter(|t| !t.is_ready()).count();
+
+    // No rules: the same as plain readiness.
+    let plain = target_readiness(&golden, &TargetProfile::default(), &m);
+    assert_eq!(plain, template_readiness(&m));
+    assert_eq!(not_ready(&plain), 1);
+
+    // By name, which also works for a plug-in the Primary Rig doesn't have.
+    let by_name = ignoring(vec![Matcher::Product(comp.clone())]);
+    let ready = target_readiness(&golden, &by_name, &m);
+    assert_eq!((ready.len(), not_ready(&ready)), (3, 0));
+    let empty = Manifest::new(m.machine.clone(), 0);
+    assert_eq!(not_ready(&target_readiness(&empty, &by_name, &m)), 0);
+
+    // By a rule that leaves every item of it out of the target (its vendor).
+    let by_vendor = ignoring(vec![Matcher::Vendor("acme audio".into())]);
+    assert_eq!(not_ready(&target_readiness(&golden, &by_vendor, &m)), 0);
+    // Only the Primary Rig knows its vendor: without it there, it's still asked for.
+    assert_eq!(not_ready(&target_readiness(&empty, &by_vendor, &m)), 1);
+
+    // A rule for another plug-in changes nothing.
+    let other = ignoring(vec![Matcher::Product("acme-audio/acme-verb".into())]);
+    assert_eq!(not_ready(&target_readiness(&golden, &other, &m)), 1);
+}
+
+#[test]
+fn an_ignored_template_is_not_listed() {
+    let all_but_comp: Vec<_> = ALL.iter().copied().filter(|n| *n != "Acme Comp").collect();
+    let m = machine(&all_but_comp);
+    let lead = template_readiness(&m)
+        .into_iter()
+        .find(|t| !t.is_ready())
+        .unwrap();
+
+    let by_name = ignoring(vec![Matcher::Product(lead.product_id.clone())]);
+    let left = target_readiness(&machine(ALL), &by_name, &m);
+    assert_eq!(left.len(), 2);
+    assert!(left.iter().all(TemplateReadiness::is_ready), "{left:?}");
+
+    // A folder of templates, as Ignore on a Reaper folder writes it.
+    let by_folder = ignoring(vec![Matcher::PathGlob(format!(
+        "{REAPER_RESOURCES}/TrackTemplates/**"
+    ))]);
+    let left = target_readiness(&machine(ALL), &by_folder, &m);
+    assert!(left.iter().all(|t| !t.name.starts_with("TrackTemplates/")));
+    assert!(left.iter().all(TemplateReadiness::is_ready), "{left:?}");
 }

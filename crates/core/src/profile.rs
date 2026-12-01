@@ -56,6 +56,17 @@ impl TargetProfile {
             .find(|r| r.matcher.matches(item, product))
             .is_none_or(|r| r.action == RuleAction::Include)
     }
+
+    /// Whether a rule leaves this product out by name. For a product with no
+    /// item to test (a plug-in a template uses that's installed nowhere),
+    /// where only a [`Matcher::Product`] rule can apply.
+    pub fn excludes_product(&self, id: &ProductId) -> bool {
+        self.rules
+            .iter()
+            .rev()
+            .find(|r| matches!(&r.matcher, Matcher::Product(p) if p == id))
+            .is_some_and(|r| r.action == RuleAction::Exclude)
+    }
 }
 
 impl Matcher {

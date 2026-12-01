@@ -344,7 +344,8 @@ export function Notice({
   const h = icon ? "h-9" : "h-7";
   return (
     <div className="text-xs">
-      <div className={`flex ${icon ? "min-h-9" : "min-h-7"} items-center gap-2 rounded-[5px] px-2 hover:bg-sel/50`}>
+      {/* A `group`, so a hover-only button among `actions` (Ignore) shows with the line. */}
+      <div className={`group flex ${icon ? "min-h-9" : "min-h-7"} items-center gap-2 rounded-[5px] px-2 hover:bg-sel/50`}>
         {onToggle ? (
           <button onClick={onToggle} aria-expanded={open} className={`flex ${h} min-w-0 flex-1 items-center gap-2.5 text-left`}>
             {line}
