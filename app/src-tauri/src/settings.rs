@@ -147,10 +147,18 @@ pub fn set_compact(app: AppHandle, compact: bool) -> Result<SettingsView, String
 /// restore point clean-up follow them.
 #[tauri::command]
 pub fn set_app_prefs(app: AppHandle, prefs: AppPrefs) -> Result<SettingsView, String> {
+    let before = app_prefs();
     app_prefs::save(&app_dir()?, &prefs)?;
     crate::background::prefs_changed(&app);
     let handle = app.clone();
-    std::thread::spawn(move || prune_restore_points(&handle));
+    // A new rule for files changed on two machines settles those waiting.
+    let look = before.both_changed != prefs.both_changed;
+    std::thread::spawn(move || {
+        prune_restore_points(&handle);
+        if look {
+            crate::autosync::look(&handle);
+        }
+    });
     Ok(view(&app))
 }
 

@@ -369,6 +369,7 @@ export default function App() {
             onReport={() => setReporting(true)}
             onError={onError}
             syncSetupAt={syncSetupAt}
+            score={view?.machines.find((m) => m.is_this_machine)?.score ?? null}
           />
         )}
       </div>

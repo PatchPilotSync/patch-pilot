@@ -23,7 +23,9 @@ import { Button, Glyph, Loading, Mark, Panel, Tile, scoreColor, scoreTone, timeA
 import { STATE_TILE } from "./Compare";
 
 // The tray / menu bar popover (decision #35): the compact view of every
-// machine's parity. It loads when it is shown and never polls. Every route
+// machine's parity, and of what this machine needs. What another machine
+// needs is that machine's business (decision #129): its row opens it in the
+// main window. It loads when it is shown and never polls. Every route
 // into the main window is visible (decision #37): a labelled Expand button,
 // clickable machine and need rows, and a double-click on any empty spot.
 
@@ -44,8 +46,8 @@ export function Tray() {
       setUpdateCount(u.alerts.length);
       setOverview(o);
       setView(v);
-      const worst = pickTarget(v);
-      setTarget(worst && v.golden_version !== null ? await compareMachine(worst.id) : null);
+      const here = v.machines.find((m) => m.is_this_machine);
+      setTarget(here && v.golden_version !== null ? await compareMachine(here.id) : null);
       setError(null);
     } catch (e) {
       setError(String(e));
@@ -87,14 +89,13 @@ export function Tray() {
     WORK.indexOf(r.state as (typeof WORK)[number]) * 10 + KIND_ORDER.indexOf(r.kind);
   todo.sort((a, b) => rank(a) - rank(b));
   const behind = target && todo.length > 0 ? target.machine : null;
-  // "Propose to Primary Rig": this machine first, then whoever has the most.
-  const suggesting =
-    view?.machines
-      .filter((m) => m.suggestions > 0)
-      .sort((a, b) => Number(b.is_this_machine) - Number(a.is_this_machine) || b.suggestions - a.suggestions)[0] ?? null;
+  // The Primary Rig's own machine has no Get Up To Speed: what differs there is the rig moving on.
+  const primary = !!target?.machine.golden_source;
+  // "Propose to Primary Rig", for what this machine has.
+  const suggesting = view?.machines.find((m) => m.is_this_machine && m.suggestions > 0) ?? null;
 
   // Double-click on anything that isn't a control opens the main window,
-  // on the machine that needs work if there is one.
+  // on this machine when it needs work.
   function onDoubleClick(e: MouseEvent<HTMLDivElement>) {
     if ((e.target as Element).closest("button, a, input")) return;
     openMainWindow(behind?.id ?? null);
@@ -127,12 +128,7 @@ export function Tray() {
         {view && view.golden_version !== null && (
           <Panel divided>
             {view.machines.map((m) => (
-              <MachineRow
-                key={m.id}
-                m={m}
-                active={m.id === target?.machine.id}
-                onOpen={() => openMainWindow(m.id)}
-              />
+              <MachineRow key={m.id} m={m} onOpen={() => openMainWindow(m.id)} />
             ))}
           </Panel>
         )}
@@ -146,7 +142,7 @@ export function Tray() {
                 text={
                   suggesting.golden_source
                     ? `Not in Primary Rig v${view?.golden_version} yet: ${groupSummary(suggesting.suggestion_groups)}`
-                    : `For the Primary Rig${suggesting.is_this_machine ? "" : ` from ${suggesting.name}`}: ${groupSummary(suggesting.suggestion_groups)}`
+                    : `For the Primary Rig: ${groupSummary(suggesting.suggestion_groups)}`
                 }
               />
             )}
@@ -154,25 +150,25 @@ export function Tray() {
               <Line
                 icon="download"
                 onClick={() => openMainWindow()}
-                text={`${updateCount} plug-in update${updateCount === 1 ? "" : "s"} available on this machine`}
+                text={`${updateCount} plug-in update${updateCount === 1 ? "" : "s"} for this machine`}
               />
             )}
           </Panel>
         )}
 
-        {target && (
+        {target && (todo.length > 0 || !primary) && (
           <Panel>
             {todo.length === 0 ? (
               <Line
                 icon="check"
                 tone="ok"
                 onClick={() => openMainWindow(target.machine.id)}
-                text={`${target.machine.name} is at parity with the Primary Rig.`}
+                text="This machine is at parity with the Primary Rig."
               />
             ) : (
               <>
                 <h2 className="flex h-8 items-center gap-2 border-b border-line px-3 text-[11px] text-dim">
-                  <span className="min-w-0 flex-1 truncate">{target.machine.name} needs</span>
+                  <span className="min-w-0 flex-1 truncate">This machine needs</span>
                   <span className="tabular-nums">{todo.length}</span>
                 </h2>
                 <ul className="py-1">
@@ -207,17 +203,14 @@ export function Tray() {
         {behind ? (
           <>
             <Button
-              variant={behind.is_this_machine ? "quiet" : "primary"}
+              variant={primary ? "primary" : "quiet"}
               title="Open the full window"
               onClick={() => openMainWindow(behind.id)}
             >
               <ExpandIcon />
               Expand
             </Button>
-            {/* Getting another machine up to speed happens on that machine. */}
-            {behind.is_this_machine && (
-              <Button onClick={() => openMainWindow(behind.id, true)}>Get Up To Speed</Button>
-            )}
+            {!primary && <Button onClick={() => openMainWindow(behind.id, true)}>Get Up To Speed</Button>}
           </>
         ) : (
           <Button title="Open the full window" onClick={() => openMainWindow()}>
@@ -230,18 +223,12 @@ export function Tray() {
   );
 }
 
-/** The machine furthest from the Primary Rig; the Primary machine itself only if it's the only one. */
-function pickTarget(view: MachinesView): MachineCard | null {
-  const scored = [...view.machines].sort((a, b) => (a.score ?? 101) - (b.score ?? 101));
-  return scored[0] ?? null;
-}
-
-function MachineRow({ m, active, onOpen }: { m: MachineCard; active: boolean; onOpen: () => void }) {
+function MachineRow({ m, onOpen }: { m: MachineCard; onOpen: () => void }) {
   return (
     <button
       onClick={onOpen}
       title={`Open ${m.name} in the full window`}
-      className={`flex h-11 w-full items-center gap-2.5 px-2 text-left ${active ? "bg-sel/40" : "hover:bg-sel/50"}`}
+      className="flex h-11 w-full items-center gap-2.5 px-2 text-left hover:bg-sel/50"
     >
       <Tile name="desktop" tone={scoreTone(m.score)} />
       <span className="min-w-0 flex-1">

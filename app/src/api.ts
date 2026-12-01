@@ -415,6 +415,8 @@ export interface TransferView {
   /** Big files this machine asked for that haven't arrived yet. */
   requested: number;
   last: ReceiveReport;
+  /** Files not sent yet go on their own, so there's nothing to press (decision #128). */
+  auto_send: boolean;
 }
 
 export const transferView = () => invoke<TransferView>("transfer_view");
@@ -659,8 +661,26 @@ export interface SyncPlaced {
   renamed: number;
   /** What the files written are ("Collection names"), each once. */
   kinds: string[];
+  /** Of `files`, those also changed here, where the other copy won (decision #128). */
+  settled: number;
   restore_point: number | null;
 }
+
+/** A file changed here and on another machine that settled itself (decision #128). */
+export interface SyncSettled {
+  app: string;
+  kind: string;
+  root: string;
+  rel: string;
+  /** The other machine. */
+  machine_name: string;
+  /** This machine's copy was kept; false when the other's replaced it here. */
+  kept_here: boolean;
+  at: number;
+}
+
+/** How a file changed on two machines is settled. Mirrors `BothChanged` in `crates/local/src/app_prefs.rs`. */
+export type BothChanged = "newest" | "primary" | "ask";
 
 export interface SyncReport {
   placed: SyncPlaced[];
@@ -674,6 +694,10 @@ export interface SyncReport {
   looked_at: number;
   /** Live Places on linked machines whose folder isn't on this one (yet), by name. */
   missing_places: string[];
+  /** Files changed on two machines that settled themselves this time. */
+  settled: number;
+  /** Files changed on two machines waiting for the other one's update to settle. */
+  undecided: number;
 }
 
 export interface SyncSource {
@@ -687,6 +711,8 @@ export interface SyncSource {
   /** Renamed or moved here this time, as they were there. */
   renamed: number;
   to_choose: number;
+  /** Changed on both machines, waiting for that machine's update to say which copy is newer. */
+  undecided: number;
   downloading: number;
   /** False for a machine not linked to this one: its backup is left alone. */
   linked: boolean;
@@ -707,6 +733,11 @@ export interface SyncView {
   /** Other machines linked to this one. */
   linked: number;
   conflicts: SyncConflict[];
+  rule: BothChanged;
+  /** Files that settled themselves, newest first (the last 100). */
+  settled: SyncSettled[];
+  /** How many did, of the last 500. */
+  settled_count: number;
   last: SyncReport | null;
   recent: SyncRecent | null;
   error: string | null;
@@ -1240,6 +1271,10 @@ export interface AppPrefs {
   extra_folders: { format: PluginFormat; path: string }[];
   /** Forget restore points older than this; null keeps them all. */
   restore_days: number | null;
+  /** How a file changed on two machines is settled (decision #128). */
+  both_changed: BothChanged;
+  /** Send big files linked machines need without asking. */
+  send_big_files: boolean;
 }
 
 export const settingsView = () => invoke<SettingsView>("settings_view");

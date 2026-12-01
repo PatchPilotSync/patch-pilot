@@ -200,7 +200,7 @@ function SyncStep() {
       <>
         {intro}
         <span className="mt-2 block text-ok">
-          ✓ Syncing through {cloud}. Change it under Sync &amp; backup on This machine.
+          ✓ Syncing through {cloud}. Change it in Settings.
         </span>
       </>
     );
@@ -216,7 +216,7 @@ function SyncStep() {
             missing={false}
             preferred={view.settings.folder ?? view.transfer_folder}
             onChoose={choose}
-            hint="Which cloud service do you use? Pick the same one on each machine, or GitHub or your home network later on This machine."
+            hint="Which cloud service do you use? Pick the same one on each machine, or GitHub or your home network later in Settings."
           />
         </span>
       )}

@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use patchpilot_local::FolderWatch;
-use patchpilot_local::autosync::{self, Conflict, Placed, SyncReport};
+use patchpilot_local::autosync::{self, BothChanged, Conflict, Placed, Settled, SyncReport};
 use patchpilot_local::backup::{self, Backup, backup_dir};
 use patchpilot_local::sync_prefs::{self, KINDS};
 use serde::Serialize;
@@ -36,6 +36,8 @@ const FOLLOW_UP: Duration = Duration::from_secs(180);
 const STARTUP_DELAY: Duration = Duration::from_secs(90);
 /// How often to look again while a scan runs.
 const SCAN_WAIT: Duration = Duration::from_secs(2);
+/// How many settled files the UI lists.
+const SETTLED_SHOWN: usize = 100;
 /// Emitted after files were placed or a conflict found, for the UI.
 pub const SYNC_CHANGED: &str = "sync-changed";
 
@@ -72,6 +74,12 @@ pub struct SyncView {
     /// Other machines linked to this one.
     pub linked: usize,
     pub conflicts: Vec<Conflict>,
+    /// How files changed on two machines settle (decision #128).
+    pub rule: BothChanged,
+    /// Those that settled themselves, newest first, the last [`SETTLED_SHOWN`].
+    pub settled: Vec<Settled>,
+    /// How many did in all (of the last 500).
+    pub settled_count: usize,
     pub last: Option<SyncReport>,
     pub recent: Option<Recent>,
     pub error: Option<String>,
@@ -218,6 +226,7 @@ fn sync_now(app: &AppHandle) -> Result<Option<SyncReport>, String> {
         &dir,
         &mut state,
         &sync_prefs::load(&app_dir),
+        crate::settings::app_prefs().both_changed,
         crate::sync::load_rig().ok().flatten().as_ref(),
         patchpilot_local::now(),
     )?;
@@ -318,11 +327,15 @@ pub async fn sync_view(app: AppHandle) -> Result<SyncView, String> {
             .count(),
         _ => 0,
     };
+    let sync = autosync::load_state(&dir);
     Ok(SyncView {
         on: settings.keep_in_sync,
         folder_ready: backup_dir(&settings).is_some(),
         linked,
-        conflicts: autosync::load_state(&dir).conflicts,
+        conflicts: sync.conflicts,
+        rule: crate::settings::app_prefs().both_changed,
+        settled_count: sync.settled.len(),
+        settled: sync.settled.into_iter().rev().take(SETTLED_SHOWN).collect(),
         last: state.last.lock().ok().and_then(|l| l.clone()),
         recent: state.recent.lock().ok().and_then(|r| r.clone()),
         error: state.error.lock().ok().and_then(|e| e.clone()),
@@ -483,6 +496,7 @@ mod tests {
             new: files,
             renamed,
             kinds: Vec::new(),
+            settled: 0,
             restore_point: None,
         };
         let r = SyncReport {
