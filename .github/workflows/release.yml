@@ -127,8 +127,11 @@ jobs:
           - name: macOS Apple silicon
             os: macos-latest
             target: aarch64-apple-darwin
+          # An Intel runner, so the two Mac builds don't wait on the same
+          # (short) pool of Apple silicon runners: a job that waits about
+          # 15 minutes for one is cancelled and the release isn't published.
           - name: macOS Intel
-            os: macos-latest
+            os: macos-15-intel
             target: x86_64-apple-darwin
           - name: Windows
             os: windows-latest
