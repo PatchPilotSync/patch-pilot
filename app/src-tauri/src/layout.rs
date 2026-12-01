@@ -81,7 +81,7 @@ pub fn settle(app: &AppHandle, from: From) {
 
     let was = backup::load_settings(&dir);
     let mut backups = was.clone();
-    let names = layout::settle_backup(&mut backups, &this, &linked, now, &mut before_move)
+    let mut names = layout::settle_backup(&mut backups, &this, &linked, now, &mut before_move)
         .unwrap_or_default();
     let mut changed = backups != was;
     if changed && backup::save_settings(&dir, &backups).is_err() {
@@ -90,14 +90,21 @@ pub fn settle(app: &AppHandle, from: From) {
 
     let was = transfer::load_settings(&dir);
     let mut transfers = was.clone();
+    // Who the transfers wait for, when backups are kept somewhere else.
+    let mut transfers_wait = Vec::new();
     let mut rig = || {
-        backup::backup_dir(&backups)
+        let rig = backup::backup_dir(&backups)
             .filter(|d| d.is_dir())
-            .map(|d| layout::rig(&d, &this, &linked, now))
+            .map(|d| layout::rig(&d, &this, &linked, now));
+        transfers_wait = rig.as_ref().map(|r| r.waiting.clone()).unwrap_or_default();
+        rig
     };
     let _ = layout::settle_transfers(&mut transfers, &backups, &mut rig, now, &mut before_move);
     if transfers != was && transfer::save_settings(&dir, &transfers).is_ok() {
         changed = true;
+    }
+    if names.is_empty() {
+        names = transfers_wait;
     }
 
     let names_changed = state.names.lock().is_ok_and(|mut w| {
