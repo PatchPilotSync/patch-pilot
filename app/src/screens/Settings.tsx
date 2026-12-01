@@ -111,6 +111,31 @@ export function Settings({
           </p>
         )}
         <SyncChoices onError={onError} listed />
+        <div className="mt-2 flex flex-col gap-1 border-t border-line pt-2">
+          <span className="text-xs">When a file changed on two machines</span>
+          <div className="flex min-w-0 items-center gap-3">
+            <Segmented<AppPrefs["both_changed"]>
+              value={prefs.both_changed}
+              options={[
+                ["newest", "Keep the newest"],
+                ["primary", "Keep the Primary Rig's"],
+                ["ask", "Ask me"],
+              ]}
+              onChange={(both_changed) => savePrefs({ both_changed })}
+            />
+            <span className="min-w-0 truncate text-[11px] text-dim">
+              {prefs.both_changed === "ask"
+                ? "Nothing is replaced until you pick a copy."
+                : "The other copy is saved first, so History can bring it back. Pick the same on each machine."}
+            </span>
+          </div>
+          <Check
+            checked={prefs.send_big_files}
+            onChange={(on) => savePrefs({ send_big_files: on })}
+            label="Send big files other machines need on their own"
+            hint="Through your cloud folder, up to 2 GB at a time."
+          />
+        </div>
       </Section>
 
       <Section title="Look" icon="sun">

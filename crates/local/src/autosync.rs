@@ -20,11 +20,16 @@
 //!   copy gone from one path and the same copy at a new one) is renamed here
 //!   too, only while this machine's copy is still that same copy, and in
 //!   the same restore point as the new name, so History can undo it.
-//! - Never replaces an edit: a file here is replaced only when it is still
-//!   the copy last synced and the other machine's copy changed since it was
-//!   last seen. Otherwise the two copies are a conflict the user settles
-//!   (theirs or this one); both stay where they are meanwhile (the other in
-//!   its machine's backup folder), with no conflicted-copy files.
+//! - Never loses an edit: a file here is replaced without a second thought
+//!   only when it is still the copy last synced and the other machine's
+//!   copy changed since it was last seen. A file changed on both machines
+//!   settles itself by [`BothChanged`] (decision #127): the newest copy is
+//!   kept on every machine (or the Primary Rig's machine's), and the copy
+//!   that loses is saved in a restore point on its machine first, so
+//!   History brings it back. Both machines decide from the same two
+//!   backups, so they agree. With `Ask` the user picks instead (theirs or
+//!   this one) and both stay where they are meanwhile. Either way there are
+//!   no conflicted-copy files.
 //! - Respects Ignore (decision #65) and waits while Ableton Live is open
 //!   (CLAUDE.md rule 5); waiting files are tried again later.
 //! - Only from linked machines: a retired machine's old backup in the same
@@ -47,6 +52,7 @@ use patchpilot_parity::ableton::{
     ABLETON_PREFS, LIBRARY_CFG, is_names_only, library_cfg_parts, places_not_here,
 };
 
+pub use crate::app_prefs::BothChanged;
 use crate::backup::{self, BackedUpFile, Backup, FORMAT_VERSION, Signature, VAULT_ROOT};
 use crate::bring::{self, FileToBring};
 use crate::restore::{Daw, daw_running};
@@ -76,7 +82,14 @@ pub struct SyncState {
     /// (decision #118): from then on their unsigned backups are refused.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub signed: BTreeSet<String>,
+    /// Files changed on two machines that settled themselves, oldest
+    /// first, the last [`SETTLED_KEPT`] of them: what Advanced lists.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settled: Vec<Settled>,
 }
+
+/// How many [`SyncState::settled`] entries are kept.
+const SETTLED_KEPT: usize = 500;
 
 /// 1: Live's `Library.cfg` shares Places too (decision #79), so what was
 /// recorded for it before says nothing about the copies now: the two
@@ -124,6 +137,81 @@ impl Conflict {
     }
 }
 
+/// A file changed here and on another machine that settled itself (decision
+/// #127). Mirrored in `app/src/api.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settled {
+    pub app: String,
+    pub kind: String,
+    pub root: String,
+    pub rel: String,
+    /// The other machine.
+    pub machine_name: String,
+    /// This machine's copy was kept (and goes to the other machine); false
+    /// when the other's replaced it here, through a restore point.
+    pub kept_here: bool,
+    /// When, Unix seconds.
+    pub at: i64,
+}
+
+impl SyncState {
+    fn note_settled(&mut self, s: Settled) {
+        let key = (s.root.to_lowercase(), s.rel.to_lowercase());
+        self.settled
+            .retain(|x| (x.root.to_lowercase(), x.rel.to_lowercase()) != key);
+        self.settled.push(s);
+        if self.settled.len() > SETTLED_KEPT {
+            let extra = self.settled.len() - SETTLED_KEPT;
+            self.settled.drain(..extra);
+        }
+    }
+}
+
+/// Which copy of a file changed on two machines stays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Theirs,
+    Mine,
+    /// Not known yet (the other machine's backup has no times): look again
+    /// when its next backup arrives.
+    Wait,
+    Ask,
+}
+
+/// Settle a file changed on this machine (`this`, its copy last changed at
+/// `mine_at`) and on `theirs` (at `theirs_at`). Both machines get the same
+/// answer from the same facts: the times come from the two backups, and a
+/// tie goes to the Primary Rig's machine, then to the lower machine id.
+fn verdict(
+    rule: BothChanged,
+    (this, mine_at): (&str, Option<i64>),
+    (theirs, theirs_at): (&str, Option<i64>),
+    primary: Option<&str>,
+) -> Verdict {
+    let this_primary = primary == Some(this);
+    let from_primary = primary == Some(theirs);
+    match rule {
+        BothChanged::Ask => Verdict::Ask,
+        BothChanged::Primary if this_primary => Verdict::Mine,
+        BothChanged::Primary if from_primary => Verdict::Theirs,
+        BothChanged::Newest | BothChanged::Primary => match (mine_at, theirs_at) {
+            (Some(m), Some(t)) if m > t => Verdict::Mine,
+            (Some(m), Some(t)) if m < t => Verdict::Theirs,
+            (Some(_), Some(_)) if this_primary => Verdict::Mine,
+            (Some(_), Some(_)) if from_primary => Verdict::Theirs,
+            (Some(_), Some(_)) if this < theirs => Verdict::Mine,
+            (Some(_), Some(_)) => Verdict::Theirs,
+            _ => Verdict::Wait,
+        },
+    }
+}
+
+/// When the file `rel` below `dir` was last modified here, Unix seconds.
+fn changed_here(dir: Option<&Path>, rel: &str) -> Option<i64> {
+    let path = rel.split('/').fold(dir?.to_owned(), |p, part| p.join(part));
+    backup::modified_secs(&path)
+}
+
 pub fn load_state(app_dir: &Path) -> SyncState {
     std::fs::read(app_dir.join(STATE_FILE))
         .ok()
@@ -151,6 +239,8 @@ pub struct Placed {
     pub renamed: usize,
     /// What the files written are ("Collection names", "Template"), each once.
     pub kinds: Vec<String>,
+    /// Of `files`, those also changed here, where the other copy won.
+    pub settled: usize,
     pub restore_point: Option<i64>,
 }
 
@@ -172,6 +262,13 @@ pub struct SyncReport {
     /// Live Places on linked machines whose folder isn't on this one (yet),
     /// by name.
     pub missing_places: Vec<String>,
+    /// Files changed on two machines that settled themselves this time,
+    /// whichever copy was kept.
+    pub settled: usize,
+    /// Files changed on two machines that can't settle yet: the other
+    /// machine's backup doesn't say when its copies changed (it runs a
+    /// Patch Pilot from before 0.4.60).
+    pub undecided: usize,
 }
 
 /// One machine's latest backup, as this machine sees it. Mirrored in
@@ -192,6 +289,9 @@ pub struct SourceSummary {
     pub renamed: usize,
     /// Waiting for the user to pick a copy.
     pub to_choose: usize,
+    /// Changed on both machines and waiting for this one's next backup to
+    /// say which copy is newer.
+    pub undecided: usize,
     /// Not downloaded by the cloud app yet.
     pub downloading: usize,
     /// False for a machine not linked to this one: its backup is left alone.
@@ -331,6 +431,7 @@ pub fn sync_in(
         dir,
         state,
         &SyncPrefs::default(),
+        BothChanged::Ask,
         None,
         now,
     )
@@ -339,7 +440,8 @@ pub fn sync_in(
 /// [`sync_in`] with this machine's sync preferences (decision #80): kinds
 /// turned off here, or on the machine a backup is from, are left alone. A
 /// backup is taken only when `rig` signed it, or it has no signature and
-/// its machine never sent a signed one (decision #118).
+/// its machine never sent a signed one (decision #118). `rule` settles
+/// files changed on two machines (decision #127); [`sync_in`] asks.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_in_with(
     store: &mut Store,
@@ -348,6 +450,7 @@ pub fn sync_in_with(
     dir: &Path,
     state: &mut SyncState,
     prefs: &SyncPrefs,
+    rule: BothChanged,
     rig: Option<&patchpilot_sync::RigKey>,
     now: i64,
 ) -> Result<SyncReport, String> {
@@ -375,10 +478,20 @@ pub fn sync_in_with(
         ..SyncReport::default()
     };
     let mut backups: Vec<Backup> = Vec::new();
+    // This machine's own latest backup: what the others see of it, so a
+    // file changed on two machines is settled from the same times on both.
+    let mut mine: HashMap<String, (ContentHash, Option<i64>)> = HashMap::new();
     for (b, sig) in backup::subdirs(dir)
         .iter()
         .filter_map(|f| backup::latest_signed(f, rig))
     {
+        if b.machine_id == this && b.format <= FORMAT_VERSION {
+            mine = b
+                .files
+                .iter()
+                .map(|f| (f.key().to_lowercase(), (f.hash.clone(), f.changed_at)))
+                .collect();
+        }
         if b.machine_id == this || b.format > FORMAT_VERSION {
             continue;
         }
@@ -411,6 +524,15 @@ pub fn sync_in_with(
     state.seen.retain(|id, _| linked.contains(id));
     state.signed.retain(|id| linked.contains(id));
     state.conflicts.retain(|c| linked.contains(&c.machine_id));
+    // Files asked about before they settled themselves (or while Ask was
+    // picked) are looked at again, and settle now.
+    if rule != BothChanged::Ask {
+        for c in std::mem::take(&mut state.conflicts) {
+            if let Some(seen) = state.seen.get_mut(&c.machine_id) {
+                seen.remove(&c.key());
+            }
+        }
+    }
     // Copies that differed before the machines ever synced were asked about
     // before 0.4.8; the Primary Rig's machine now decides them, so look again.
     if let Some(p) = &primary {
@@ -529,6 +651,8 @@ pub fn sync_in_with(
 
     // What to write: (machine, root) to the files, and what each needs.
     let mut chosen: Vec<Offer> = Vec::new();
+    // Of those, the keys also changed here, where the other copy won.
+    let mut won: HashSet<String> = HashSet::new();
     for (key, list) in offers {
         let unseen: Vec<Offer> = list
             .into_iter()
@@ -604,23 +728,64 @@ pub fn sync_in_with(
             } else if let (true, Some(h)) = (keep_here, &here) {
                 mark(state);
                 state.synced.insert(key.clone(), h.clone());
-            } else if here.is_some() {
-                // Edited both here and there (or never synced): ask.
-                state
-                    .conflicts
-                    .retain(|c| !(c.key() == key && c.machine_id == o.backup.machine_id));
-                state.conflicts.push(Conflict {
-                    app: o.file.app.clone(),
-                    kind: o.file.kind.clone(),
-                    root: o.file.root.clone(),
-                    rel: o.file.rel.clone(),
-                    machine_id: o.backup.machine_id.clone(),
-                    machine_name: o.backup.machine_name.clone(),
-                    theirs: hash.clone(),
-                    changed_at: o.backup.made_at,
-                });
-                report.new_conflicts += 1;
-                mark(state);
+            } else if let Some(h) = &here {
+                // Edited both here and there (or never synced). The time of
+                // this copy is the one this machine's backup gives it, when
+                // the backup holds it already.
+                let mine_at = mine
+                    .get(&key)
+                    .filter(|(backed_up, _)| backed_up == h)
+                    .and_then(|(_, at)| *at)
+                    .or_else(|| changed_here(here_dir.as_deref(), &o.file.rel));
+                let their_id = o.backup.machine_id.as_str();
+                match verdict(
+                    rule,
+                    (this, mine_at),
+                    (their_id, o.held.changed_at),
+                    primary.as_deref(),
+                ) {
+                    Verdict::Theirs => {
+                        won.insert(key.clone());
+                        take = Some(o);
+                    }
+                    Verdict::Mine => {
+                        // This copy is the synced one: the other machine
+                        // takes it from this machine's backup.
+                        mark(state);
+                        state.synced.insert(key.clone(), h.clone());
+                        state.note_settled(Settled {
+                            app: o.file.app.clone(),
+                            kind: o.file.kind.clone(),
+                            root: o.file.root.clone(),
+                            rel: o.file.rel.clone(),
+                            machine_name: o.backup.machine_name.clone(),
+                            kept_here: true,
+                            at: now,
+                        });
+                        report.settled += 1;
+                    }
+                    Verdict::Wait => {
+                        report.undecided += 1;
+                        source(&mut report, their_id).undecided += 1;
+                    }
+                    Verdict::Ask => {
+                        state
+                            .conflicts
+                            .retain(|c| !(c.key() == key && c.machine_id == their_id));
+                        state.conflicts.push(Conflict {
+                            app: o.file.app.clone(),
+                            kind: o.file.kind.clone(),
+                            root: o.file.root.clone(),
+                            rel: o.file.rel.clone(),
+                            machine_id: o.backup.machine_id.clone(),
+                            machine_name: o.backup.machine_name.clone(),
+                            theirs: hash.clone(),
+                            changed_at: o.backup.made_at,
+                        });
+                        report.new_conflicts += 1;
+                        mark(state);
+                    }
+                }
             } else {
                 // Deleted here: stays deleted.
                 mark(state);
@@ -739,6 +904,10 @@ pub fn sync_in_with(
             [(rel, _)] => rel.to_lowercase() == r.to_rel.to_lowercase(),
             _ => false,
         };
+        let settled: Vec<&&Offer> = offers
+            .iter()
+            .filter(|o| won.contains(&o.file.key().to_lowercase()))
+            .collect();
         let label = match &moves[..] {
             [r] if only_the_move(r) => format!(
                 "Kept in sync: {} renamed to {}, as on {}",
@@ -747,7 +916,7 @@ pub fn sync_in_with(
                 from.machine_name
             ),
             _ => format!(
-                "Kept in sync: {} {app} file{} from {}{}",
+                "Kept in sync: {} {app} file{} from {}{}{}",
                 files.len(),
                 if files.len() == 1 { "" } else { "s" },
                 from.machine_name,
@@ -755,6 +924,12 @@ pub fn sync_in_with(
                     String::new()
                 } else {
                     format!(", {} renamed", moves.len())
+                },
+                // The copies replaced are this restore point's to bring back.
+                if settled.is_empty() {
+                    String::new()
+                } else {
+                    format!(", {} changed here too", settled.len())
                 }
             ),
         };
@@ -777,6 +952,18 @@ pub fn sync_in_with(
                         .insert(key.clone(), now_here.unwrap_or_else(|| o.held.hash.clone()));
                     state.conflicts.retain(|c| c.key() != key);
                 }
+                for o in &settled {
+                    state.note_settled(Settled {
+                        app: o.file.app.clone(),
+                        kind: o.file.kind.clone(),
+                        root: o.file.root.clone(),
+                        rel: o.file.rel.clone(),
+                        machine_name: o.backup.machine_name.clone(),
+                        kept_here: false,
+                        at: now,
+                    });
+                }
+                report.settled += settled.len();
                 for r in &moves {
                     let seen = state.seen.entry(r.machine_id.clone()).or_default();
                     seen.remove(&r.old);
@@ -798,6 +985,7 @@ pub fn sync_in_with(
                     new,
                     renamed: w.removed,
                     kinds,
+                    settled: settled.len(),
                     restore_point: w.restore_point,
                 });
             }
@@ -1117,7 +1305,18 @@ mod tests {
         let rig = patchpilot_sync::RigKey::generate();
         let take = |store: &mut Store, state: &mut SyncState, rig, at| {
             let prefs = SyncPrefs::default();
-            sync_in_with(store, &blobs, "pc", &dir, state, &prefs, rig, at).unwrap()
+            sync_in_with(
+                store,
+                &blobs,
+                "pc",
+                &dir,
+                state,
+                &prefs,
+                BothChanged::Ask,
+                rig,
+                at,
+            )
+            .unwrap()
         };
 
         put(&mac, DRUMS, "drums v1");
@@ -1284,7 +1483,18 @@ mod tests {
         // Track templates off on the PC: only the FX chain comes.
         let mut prefs = SyncPrefs::default();
         prefs.set("reaper/track-templates", false);
-        let r = sync_in_with(&mut store, &blobs, "pc", &dir, &mut state, &prefs, None, 2).unwrap();
+        let r = sync_in_with(
+            &mut store,
+            &blobs,
+            "pc",
+            &dir,
+            &mut state,
+            &prefs,
+            BothChanged::Ask,
+            None,
+            2,
+        )
+        .unwrap();
         assert_eq!(r.files_placed(), 1, "{r:?}");
         assert_eq!(read(&pc, DRUMS), None);
         assert_eq!(read(&pc, VOCAL).as_deref(), Some("vocal"));
@@ -1437,6 +1647,337 @@ mod tests {
         assert_eq!((r.files_placed(), r.new_conflicts), (1, 0), "{r:?}");
         assert_eq!(read(&pc, DRUMS).as_deref(), Some("drums new"));
         assert_eq!(read(&pc, VOCAL).as_deref(), Some("mac only"));
+    }
+
+    /// Set when `rel` below `dir` was last modified, Unix seconds.
+    fn touch(dir: &Path, rel: &str, secs: u64) {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        std::fs::File::options()
+            .write(true)
+            .open(path(dir, rel))
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    }
+
+    /// A look from `this` that settles files changed on two machines by `rule`.
+    fn settle_in(
+        store: &mut Store,
+        blobs: &Path,
+        this: &str,
+        dir: &Path,
+        state: &mut SyncState,
+        rule: BothChanged,
+        now: i64,
+    ) -> SyncReport {
+        let prefs = SyncPrefs::default();
+        sync_in_with(store, blobs, this, dir, state, &prefs, rule, None, now).unwrap()
+    }
+
+    /// Two machines with the same Drums template, backed up and in sync;
+    /// then both edit it, the PC at `pc_at` and the Mac at `mac_at`, and
+    /// both back up. Returns (pc folder, mac folder, backup folder, blobs).
+    fn both_edit(
+        tmp: &Path,
+        store: &mut Store,
+        states: &mut [SyncState; 2],
+        pc_at: u64,
+        mac_at: u64,
+    ) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+        let pc = tmp.join("PC REAPER");
+        let mac = tmp.join("Mac REAPER");
+        let dir = tmp.join(backup::FOLDER_NAME);
+        let blobs = tmp.join("blobs");
+        put(&pc, DRUMS, "drums v1");
+        put(&mac, DRUMS, "drums v1");
+        scan(store, "pc", "Studio PC", &pc, &[DRUMS], 1);
+        scan(store, "mac", "MacBook", &mac, &[DRUMS], 1);
+        back_up(store, "pc", None, &dir, 1_000).unwrap();
+        back_up(store, "mac", None, &dir, 1_000).unwrap();
+        let [pc_state, mac_state] = states;
+        let r = settle_in(store, &blobs, "pc", &dir, pc_state, BothChanged::Newest, 2);
+        assert_eq!((r.files_placed(), r.settled), (0, 0), "{r:?}");
+        let r = settle_in(
+            store,
+            &blobs,
+            "mac",
+            &dir,
+            mac_state,
+            BothChanged::Newest,
+            2,
+        );
+        assert_eq!((r.files_placed(), r.settled), (0, 0), "{r:?}");
+
+        put(&pc, DRUMS, "drums pc edit");
+        touch(&pc, DRUMS, pc_at);
+        put(&mac, DRUMS, "drums mac edit");
+        touch(&mac, DRUMS, mac_at);
+        scan(store, "pc", "Studio PC", &pc, &[DRUMS], 3);
+        scan(store, "mac", "MacBook", &mac, &[DRUMS], 3);
+        back_up(store, "pc", None, &dir, 2_000).unwrap();
+        back_up(store, "mac", None, &dir, 2_000).unwrap();
+        (pc, mac, dir, blobs)
+    }
+
+    #[test]
+    fn a_file_changed_on_both_machines_keeps_its_newest_copy_on_both() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = Store::open_in_memory().unwrap();
+        let mut states = [SyncState::default(), SyncState::default()];
+        let (pc, mac, dir, blobs) = both_edit(tmp.path(), &mut store, &mut states, 5_000, 6_000);
+        let [pc_state, mac_state] = &mut states;
+
+        // The Mac's edit is the later one: it comes to the PC on its own,
+        // and the PC's copy is in the restore point.
+        let r = settle_in(
+            &mut store,
+            &blobs,
+            "pc",
+            &dir,
+            pc_state,
+            BothChanged::Newest,
+            4,
+        );
+        assert_eq!(
+            (r.files_placed(), r.settled, r.new_conflicts),
+            (1, 1, 0),
+            "{r:?}"
+        );
+        assert_eq!(r.placed[0].settled, 1);
+        assert_eq!(read(&pc, DRUMS).as_deref(), Some("drums mac edit"));
+        assert!(pc_state.conflicts.is_empty());
+        let points = store.restore_points("pc").unwrap();
+        assert_eq!(
+            points[0].label,
+            "Kept in sync: 1 Reaper file from MacBook, 1 changed here too"
+        );
+        let s = pc_state.settled.last().unwrap();
+        assert_eq!((s.rel.as_str(), s.kept_here), (DRUMS, false));
+        assert_eq!(s.machine_name, "MacBook");
+
+        // The Mac sees the same two backups and keeps its own copy.
+        let r = settle_in(
+            &mut store,
+            &blobs,
+            "mac",
+            &dir,
+            mac_state,
+            BothChanged::Newest,
+            4,
+        );
+        assert_eq!(
+            (r.files_placed(), r.settled, r.new_conflicts),
+            (0, 1, 0),
+            "{r:?}"
+        );
+        assert_eq!(read(&mac, DRUMS).as_deref(), Some("drums mac edit"));
+        assert!(mac_state.settled.last().unwrap().kept_here);
+        assert!(store.restore_points("mac").unwrap().is_empty());
+
+        // Settled for good: the PC's next backup has the Mac's copy, and
+        // neither machine does anything more.
+        scan(&mut store, "pc", "Studio PC", &pc, &[DRUMS], 5);
+        back_up(&store, "pc", None, &dir, 3_000).unwrap();
+        let r = settle_in(
+            &mut store,
+            &blobs,
+            "mac",
+            &dir,
+            mac_state,
+            BothChanged::Newest,
+            6,
+        );
+        assert_eq!(
+            (r.files_placed(), r.settled, r.undecided),
+            (0, 0, 0),
+            "{r:?}"
+        );
+        let r = settle_in(
+            &mut store,
+            &blobs,
+            "pc",
+            &dir,
+            pc_state,
+            BothChanged::Newest,
+            6,
+        );
+        assert_eq!(
+            (r.files_placed(), r.settled, r.undecided),
+            (0, 0, 0),
+            "{r:?}"
+        );
+    }
+
+    #[test]
+    fn the_primary_rigs_copy_wins_when_that_is_the_rule_even_if_older() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = Store::open_in_memory().unwrap();
+        let mut states = [SyncState::default(), SyncState::default()];
+        let (pc, mac, dir, blobs) = both_edit(tmp.path(), &mut store, &mut states, 5_000, 6_000);
+        let [pc_state, mac_state] = &mut states;
+        let primary = store.latest_manifest("pc").unwrap().unwrap();
+        store.save_golden(&primary, Some("pc"), None, 3).unwrap();
+
+        let r = settle_in(
+            &mut store,
+            &blobs,
+            "pc",
+            &dir,
+            pc_state,
+            BothChanged::Primary,
+            4,
+        );
+        assert_eq!((r.files_placed(), r.settled), (0, 1), "{r:?}");
+        assert_eq!(read(&pc, DRUMS).as_deref(), Some("drums pc edit"));
+        let r = settle_in(
+            &mut store,
+            &blobs,
+            "mac",
+            &dir,
+            mac_state,
+            BothChanged::Primary,
+            4,
+        );
+        assert_eq!((r.files_placed(), r.settled), (1, 1), "{r:?}");
+        assert_eq!(read(&mac, DRUMS).as_deref(), Some("drums pc edit"));
+        // The Mac's edit is one click away in History.
+        assert_eq!(store.restore_points("mac").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn files_asked_about_before_settle_once_the_rule_is_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = Store::open_in_memory().unwrap();
+        let mut states = [SyncState::default(), SyncState::default()];
+        let (pc, _mac, dir, blobs) = both_edit(tmp.path(), &mut store, &mut states, 7_000, 6_000);
+        let [pc_state, _] = &mut states;
+
+        // Asking (as before 0.4.60): the file waits on the user.
+        let r = sync_in(&mut store, &blobs, "pc", &dir, pc_state, 4).unwrap();
+        assert_eq!((r.new_conflicts, pc_state.conflicts.len()), (1, 1), "{r:?}");
+        // With the rule on, it settles: the PC's later edit stays.
+        let r = settle_in(
+            &mut store,
+            &blobs,
+            "pc",
+            &dir,
+            pc_state,
+            BothChanged::Newest,
+            5,
+        );
+        assert_eq!((r.files_placed(), r.settled), (0, 1), "{r:?}");
+        assert!(pc_state.conflicts.is_empty());
+        assert_eq!(read(&pc, DRUMS).as_deref(), Some("drums pc edit"));
+        assert_eq!(r.sources[0].to_choose, 0);
+    }
+
+    #[test]
+    fn a_backup_without_times_waits_for_one_with_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = Store::open_in_memory().unwrap();
+        let mut states = [SyncState::default(), SyncState::default()];
+        let (pc, mac, dir, blobs) = both_edit(tmp.path(), &mut store, &mut states, 5_000, 6_000);
+        let [pc_state, _] = &mut states;
+
+        // The Mac still runs a Patch Pilot from before files had times.
+        let backups = dir.join("MacBook").join("Backups");
+        let latest = backup::stamps(&dir.join("MacBook")).pop().unwrap();
+        let file = backups.join(format!("{latest}.json"));
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        json.as_object_mut().unwrap().remove("times");
+        for f in json["files"].as_array_mut().unwrap() {
+            f.as_object_mut().unwrap().remove("changed_at");
+        }
+        std::fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
+
+        // Nothing is replaced and nothing is asked: it waits.
+        let r = settle_in(
+            &mut store,
+            &blobs,
+            "pc",
+            &dir,
+            pc_state,
+            BothChanged::Newest,
+            4,
+        );
+        assert_eq!(
+            (r.files_placed(), r.settled, r.new_conflicts),
+            (0, 0, 0),
+            "{r:?}"
+        );
+        assert_eq!((r.undecided, r.sources[0].undecided), (1, 1));
+        assert_eq!(read(&pc, DRUMS).as_deref(), Some("drums pc edit"));
+
+        // The Mac updates: its next backup is made again with times, though
+        // no file changed, and the file settles.
+        let again = back_up(&store, "mac", None, &dir, 3_000).unwrap();
+        assert!(!again.unchanged, "made again to add the times");
+        let r = settle_in(
+            &mut store,
+            &blobs,
+            "pc",
+            &dir,
+            pc_state,
+            BothChanged::Newest,
+            5,
+        );
+        assert_eq!(
+            (r.files_placed(), r.settled, r.undecided),
+            (1, 1, 0),
+            "{r:?}"
+        );
+        assert_eq!(read(&pc, DRUMS).as_deref(), Some("drums mac edit"));
+        assert_eq!(read(&mac, DRUMS).as_deref(), Some("drums mac edit"));
+    }
+
+    #[test]
+    fn both_machines_reach_the_same_verdict() {
+        use BothChanged::{Ask, Newest, Primary};
+        use Verdict::{Mine, Theirs, Wait};
+        let v = |rule, this: (&str, Option<i64>), theirs: (&str, Option<i64>), primary| {
+            verdict(rule, this, theirs, primary)
+        };
+        // Newest: the later time, from either side.
+        assert_eq!(
+            v(Newest, ("pc", Some(9)), ("mac", Some(5)), Some("mac")),
+            Mine
+        );
+        assert_eq!(
+            v(Newest, ("mac", Some(5)), ("pc", Some(9)), Some("mac")),
+            Theirs
+        );
+        // A tie goes to the Primary Rig's machine, then to the lower id.
+        assert_eq!(
+            v(Newest, ("pc", Some(5)), ("mac", Some(5)), Some("pc")),
+            Mine
+        );
+        assert_eq!(
+            v(Newest, ("mac", Some(5)), ("pc", Some(5)), Some("pc")),
+            Theirs
+        );
+        assert_eq!(v(Newest, ("pc", Some(5)), ("mac", Some(5)), None), Theirs);
+        assert_eq!(v(Newest, ("mac", Some(5)), ("pc", Some(5)), None), Mine);
+        // A time unknown on either side waits rather than guessing.
+        assert_eq!(v(Newest, ("pc", Some(5)), ("mac", None), Some("pc")), Wait);
+        assert_eq!(v(Newest, ("pc", None), ("mac", Some(5)), None), Wait);
+        // Primary: its machine, whatever the times; otherwise the newest.
+        assert_eq!(
+            v(Primary, ("pc", Some(1)), ("mac", Some(9)), Some("pc")),
+            Mine
+        );
+        assert_eq!(
+            v(Primary, ("mac", Some(9)), ("pc", None), Some("pc")),
+            Theirs
+        );
+        assert_eq!(
+            v(Primary, ("mac", Some(9)), ("ipad", Some(1)), Some("pc")),
+            Mine
+        );
+        assert_eq!(
+            v(Ask, ("pc", Some(9)), ("mac", Some(1)), None),
+            Verdict::Ask
+        );
     }
 
     #[test]

@@ -9,7 +9,7 @@
 
 For producers, mixers and engineers who work on more than one computer, on Windows and macOS, with Reaper or Ableton Live.
 
-<img src="docs/screenshots/tray.png" width="340" alt="The tray popover: every machine's score against the Primary Rig and what the Travel Laptop needs">
+<img src="docs/screenshots/tray.png" width="340" alt="The tray popover: every machine's score against the Primary Rig and what this machine needs">
 
 **[Download](#download)** · [Why it helps](#why-it-helps) · [How it works](#how-it-works) · [Syncing](#how-syncing-works) · [Features](#features) · [Status](#status) · [For developers](#for-developers)
 
@@ -51,16 +51,16 @@ You know the moment: you open a project on the laptop and half the chain is red 
 
 | Your rig | Compare with the Primary Rig | Get Up To Speed |
 | --- | --- | --- |
-| ![The plug-ins installed on this machine](docs/screenshots/rig.png) | ![Travel Laptop scores 62 against the Primary Rig, with the points each reason costs](docs/screenshots/compare.png) | ![Checklist to bring Travel Laptop back to parity](docs/screenshots/up-to-speed.png) |
+| ![This machine at a glance: everything's in sync, with the details under Advanced](docs/screenshots/rig.png) | ![Travel Laptop scores 62 against the Primary Rig, with the points each reason costs](docs/screenshots/compare.png) | ![Checklist to bring Travel Laptop back to parity](docs/screenshots/up-to-speed.png) |
 
 ## How syncing works
 
 Patch Pilot moves two kinds of things between your machines, in two different ways. Plug-ins, apps and sample libraries are never uploaded anywhere.
 
 - **What's installed (scan results).** Linked machines share the list of what each one has through a small relay. It's end-to-end encrypted, so nobody else can read it, not even us. There are no accounts.
-- **Your own files.** Templates, scripts, presets and settings travel through a cloud folder you already use (Dropbox, OneDrive, Google Drive, iCloud Drive or any folder you pick). If you'd rather not use a cloud at all, linked machines on the same home network can copy them straight to each other, encrypted. Or use a private GitHub repo of your own, where every change is kept in the repo's history. You choose under This machine's Sync & backup line.
+- **Your own files.** Templates, scripts, presets and settings travel through a cloud folder you already use (Dropbox, OneDrive, Google Drive, iCloud Drive or any folder you pick). If you'd rather not use a cloud at all, linked machines on the same home network can copy them straight to each other, encrypted. Or use a private GitHub repo of your own, where every change is kept in the repo's history. You choose in Settings (or under Advanced on This machine).
 
-Syncing files is careful: a file you delete on one machine stays on the others, an edit made on two machines asks you which copy to keep, and settings only change while Reaper or Live is closed. Under **Choose what syncs** you can keep any kind of file or setting to one machine. The full list is in [docs/what-syncs.md](docs/what-syncs.md).
+Syncing files is careful: a file you delete on one machine stays on the others, an edit made on two machines keeps the newest copy on both (the other is saved in History, and Settings can make the Primary Rig's copy win or ask you each time), and settings only change while Reaper or Live is closed. Under **Choose what syncs** you can keep any kind of file or setting to one machine. The full list is in [docs/what-syncs.md](docs/what-syncs.md).
 
 ## Features
 

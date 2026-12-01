@@ -41,6 +41,9 @@ pub struct TransferView {
     pub requested: usize,
     /// What the last look at the folder did here.
     pub last: ReceiveReport,
+    /// The files not sent yet go on their own (decision #127): Settings
+    /// allows it and they fit, so there's nothing to press.
+    pub auto_send: bool,
 }
 
 /// Watch the transfer folder, look in it now, and again whenever a linked
@@ -80,7 +83,11 @@ pub(crate) fn rewatch(app: &AppHandle) {
 /// Send what other machines asked for, place what's arrived and clean up.
 /// Errors are kept quiet: the next change or scan tries again.
 fn receive_now(app: &AppHandle) {
-    let Ok(report) = receive() else {
+    // One look at a time: the watcher, a scan and the view can all ask at
+    // once, and two looks would copy the same big file side by side.
+    static LOOKING: Mutex<()> = Mutex::new(());
+    let _one = LOOKING.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok((report, sent)) = receive() else {
         return;
     };
     if let Ok(mut last) = app.state::<Mutex<ReceiveReport>>().lock() {
@@ -88,24 +95,33 @@ fn receive_now(app: &AppHandle) {
     }
     // The preset and template folders are watched, so a rescan follows the
     // writes on its own.
-    if report.placed > 0 || report.cleaned > 0 {
+    if report.placed > 0 || report.cleaned > 0 || sent > 0 {
         let _ = app.emit(TRANSFERS_CHANGED, &report);
     }
 }
 
-fn receive() -> Result<ReceiveReport, String> {
+/// What arrived here, and how many big files went out on their own.
+fn receive() -> Result<(ReceiveReport, usize), String> {
     let Some(dir) = transfer_dir(&settings()?) else {
-        return Ok(ReceiveReport::default());
+        return Ok((ReceiveReport::default(), 0));
     };
     let db = db_path()?;
     if !db.exists() || !dir.is_dir() {
-        return Ok(ReceiveReport::default());
+        return Ok((ReceiveReport::default(), 0));
     }
     let this = this_machine()?;
     let blobs = app_dir()?.join("blobs");
     let mut store = open(&db)?;
     transfer::send_requested(&store, &this, &dir)?;
-    transfer::receive(&mut store, &blobs, &this, &dir, patchpilot_local::now())
+    // What linked machines need goes on its own too (decision #127); a
+    // failure here (a file open elsewhere) mustn't stop what arrived.
+    let sent = if crate::settings::app_prefs().send_big_files {
+        transfer::send_needed(&store, &this, &dir).unwrap_or(0)
+    } else {
+        0
+    };
+    let report = transfer::receive(&mut store, &blobs, &this, &dir, patchpilot_local::now())?;
+    Ok((report, sent))
 }
 
 /// The cloud folder big files go through here, as people call it
@@ -168,7 +184,17 @@ pub async fn transfer_view(app: AppHandle) -> Result<TransferView, String> {
         .lock()
         .map(|r| r.clone())
         .unwrap_or_default();
+    let unsent: u64 = sendable.iter().filter(|f| !f.sent).map(|f| f.size).sum();
+    let auto_send = crate::settings::app_prefs().send_big_files
+        && dir.is_some()
+        && unsent <= transfer::AUTO_SEND_BYTES;
+    if auto_send && unsent > 0 {
+        // Not sent yet (a machine just started needing them): send now.
+        let handle = app.clone();
+        std::thread::spawn(move || receive_now(&handle));
+    }
     Ok(TransferView {
+        auto_send,
         clouds: transfer::this_machines_clouds(),
         dir: dir.map(|d| d.to_string_lossy().into_owned()),
         settings,

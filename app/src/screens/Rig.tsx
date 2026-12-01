@@ -1,7 +1,7 @@
-import { BackupLine } from "../Backup";
+import { Conflicts, describeSync, SyncNotice, useSyncStatus, type SyncStatus } from "../Backup";
 import { FilesGuide } from "../FilesGuide";
 import { BigFiles } from "../BigFiles";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   FORMAT_LABEL,
   openVendorApp,
@@ -20,9 +20,11 @@ import { DiskBar, DiskList, DiskSummary, headlineDisk, LowDiskNotice } from "../
 import { ReaperExtensionsNotice } from "../ReaperExtensions";
 import { ReaperStartupNotice } from "../ReaperStartup";
 import { Duplicates } from "../Duplicates";
+import { useShell } from "../shell";
 import {
   Badge,
   Button,
+  Chevron,
   Folder,
   FolderControls,
   Glyph,
@@ -31,9 +33,13 @@ import {
   Notice,
   Panel,
   Pill,
+  scoreColor,
   Tile,
   timeAgo,
+  TONE_TINT,
   useFolders,
+  type GlyphName,
+  type Tone,
 } from "../ui";
 
 type Grouping = "vendor" | "format";
@@ -50,7 +56,18 @@ interface Props {
   onError: (e: string) => void;
   /** When the tray asked to set up syncing; opens the Sync & backup line. */
   syncSetupAt?: number;
+  /** This machine's parity with the Primary Rig, once there is one. */
+  score?: number | null;
 }
+
+/**
+ * This machine (decision #127). At first it shows only how things stand
+ * (one summary of syncing, and this machine's place next to the Primary
+ * Rig) and what needs the user, if anything. Everything else the screen
+ * knows (the Sync & backup details, plug-in updates, the plug-in list,
+ * drives, presets, vendor apps) is under Advanced, closed until opened and
+ * remembered after.
+ */
 
 export function Rig({
   overview,
@@ -62,6 +79,7 @@ export function Rig({
   onReport,
   onError,
   syncSetupAt,
+  score = null,
 }: Props) {
   const { machine, inventory: inv, golden } = overview;
   const [grouping, setGrouping] = useState<Grouping>("vendor");
@@ -110,6 +128,23 @@ export function Rig({
   const drives = useFolders("rig.drives", () => true);
   const [warningsOpen, setWarningsOpen] = useState(false);
   const filtering = query.trim() !== "";
+  const status = useSyncStatus(onError);
+  const advanced = extra.isOpen("advanced");
+  // The summary's Set up / Show and the tray's Keep Files in Sync open
+  // Advanced with the Sync & backup line open, and bring it into view.
+  const [syncOpenAt, setSyncOpenAt] = useState<number | undefined>();
+  const syncLine = useRef<HTMLDivElement>(null);
+  const showSync = (at: number) => {
+    extra.setAll(["advanced"], true);
+    setSyncOpenAt(at);
+  };
+  useEffect(() => {
+    if (syncSetupAt) showSync(syncSetupAt);
+    // Only when the tray asks again; showSync is new on every render.
+  }, [syncSetupAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (syncOpenAt) syncLine.current?.scrollIntoView({ block: "nearest" });
+  }, [syncOpenAt]);
 
   if (!machine || !inv) return null;
 
@@ -123,29 +158,62 @@ export function Rig({
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-sm font-semibold">{machine.name}</h1>
           <p className="truncate text-xs text-dim">
-            {machine.os === "macos" ? "macOS" : "Windows"} · scanned {timeAgo(machine.scanned_at)} ·{" "}
-            {plural(inv.templates, "Reaper template")}
+            {machine.os === "macos" ? "macOS" : "Windows"} · {plural(inv.products, "plug-in")} · scanned{" "}
+            {timeAgo(machine.scanned_at)}
           </p>
         </div>
-        <Button variant="quiet" onClick={onReport} title="A summary of this machine to share">
-          Share Rig Report
-        </Button>
         <Button variant="quiet" onClick={onRescan} disabled={busy}>
           Rescan
         </Button>
       </header>
 
-      {/* One line each, in one place: what this machine is to the Primary Rig, then anything to do. */}
+      {/* How things stand, then only what needs the user: each of these lines shows nothing until it does. */}
       <Panel className="mx-3 mt-3 p-1">
-        <GoldenLine golden={golden} busy={busy} onMakeGolden={onMakeGolden} />
-        <BackupLine onError={onError} fresh={!golden} openAt={syncSetupAt} />
-        <FilesGuide where="rig" />
+        <Summary
+          status={status}
+          fresh={!golden}
+          golden={golden}
+          score={score}
+          onSync={() => showSync(Date.now())}
+        />
+        {!golden && <GoldenLine golden={golden} busy={busy} onMakeGolden={onMakeGolden} />}
         {setupOffer}
+        {status && <Conflicts sync={status.sync} onSync={status.setSync} onError={onError} />}
         {/* Errors here surface where the files are listed, on Up To Speed. */}
-        <BigFiles onError={() => {}} compact />
+        <BigFiles onError={() => {}} compact only="asks" />
         <LowDiskNotice disks={machine.disks} os={machine.os} />
         <ReaperExtensionsNotice onError={onError} />
         <ReaperStartupNotice onError={onError} />
+      </Panel>
+
+      <div className="mx-3 mt-3 flex h-8 items-center gap-1 rounded-md pr-1 text-xs hover:bg-sel/50">
+        <button
+          onClick={() => extra.toggle("advanced")}
+          aria-expanded={advanced}
+          className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3 text-left"
+        >
+          <Chevron open={advanced} />
+          <span className="font-medium">Advanced</span>
+          <span className="min-w-0 truncate text-dim">
+            {advanced ? "Everything Patch Pilot knows about this machine" : advancedHint(inv.products, alerts.length)}
+          </span>
+        </button>
+        {advanced && (
+          <Button variant="quiet" className="h-6 px-2" onClick={onReport} title="A summary of this machine to share">
+            Share Rig Report
+          </Button>
+        )}
+      </div>
+
+      {advanced && (
+        <>
+      <Panel className="mx-3 mt-1 p-1">
+        {golden && <GoldenLine golden={golden} busy={busy} onMakeGolden={onMakeGolden} />}
+        <div ref={syncLine}>
+          {status && <SyncNotice status={status} onError={onError} fresh={!golden} openAt={syncOpenAt} />}
+        </div>
+        <FilesGuide where="rig" />
+        <BigFiles onError={() => {}} compact only="rest" />
         {alerts.length > 0 && <Updates alerts={alerts} />}
         {/* Only real read problems land here; a plug-in with no version number is normal. */}
         {warnings.length > 0 && (
@@ -330,6 +398,136 @@ export function Rig({
           </Folder>
         )}
       </Panel>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** What Advanced holds, while it's closed: "460 plug-ins · 56 updates · drives, presets, sync details". */
+function advancedHint(products: number, updates: number): string {
+  return [
+    `${products.toLocaleString()} plug-in${products === 1 ? "" : "s"}`,
+    updates > 0 && `${updates} update${updates === 1 ? "" : "s"}`,
+    "drives, presets, sync details",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/**
+ * The one thing This machine says first: whether its files are in sync,
+ * in a few words, with what it rests on underneath. At its end, this
+ * machine's place next to the Primary Rig. It has a button only when the
+ * user has something to do; the details are the Sync & backup line under
+ * Advanced, which `onSync` opens.
+ */
+function Summary({
+  status,
+  fresh,
+  golden,
+  score,
+  onSync,
+}: {
+  status: SyncStatus | null;
+  fresh: boolean;
+  golden: Overview["golden"];
+  score: number | null;
+  onSync: () => void;
+}) {
+  const shell = useShell();
+  let tone: Tone = "dim";
+  let glyph: GlyphName = "sync";
+  let title = "Checking…";
+  let sub: string | null = null;
+  let action: ReactNode = null;
+  const link = (label: string, onClick: () => void) => (
+    <Button variant="link" className="h-7 shrink-0 px-2.5" onClick={onClick}>
+      {label}
+    </Button>
+  );
+  if (status) {
+    const d = describeSync(status, fresh);
+    tone = d.tone;
+    sub = d.text;
+    switch (d.state) {
+      case "unset":
+        title = "Sync isn't set up yet";
+        action = link("Set up sync", onSync);
+        break;
+      case "gone":
+        title = "Sync is paused";
+        action = link("Show", onSync);
+        break;
+      case "busy":
+        title = "Syncing…";
+        break;
+      case "problem":
+        title = "Sync needs a look";
+        action = link("Show", onSync);
+        break;
+      case "offer":
+        title = "A backup is ready to sync with";
+        action = link("Sync with…", onSync);
+        break;
+      case "unlinked":
+        title = "Backed up";
+        sub = "Link another machine to keep files in sync with it.";
+        action = shell && link("Link a machine…", shell.link);
+        break;
+      case "syncing":
+        if (d.tone === "ok") {
+          title = "Everything's in sync";
+          sub = d.text.replace(/^In sync with /, "With ");
+        } else if (d.tone === "warn") {
+          title = "Sync needs a look";
+          action = link("Show", onSync);
+        } else {
+          title = "Getting in sync";
+        }
+        break;
+      case "backed_up":
+        title = "Backed up";
+        break;
+      case "no_backup":
+        title = "Not backed up yet";
+        break;
+    }
+    glyph = tone === "ok" ? "check" : tone === "warn" ? "info" : "sync";
+  }
+  const behind = golden && !golden.from_this_machine && score !== null && score < 100;
+  return (
+    <div className="flex min-h-14 items-center gap-3 px-2 py-2">
+      <span className={`mx-1 flex size-9 shrink-0 items-center justify-center rounded-lg ${TONE_TINT[tone]}`}>
+        <Glyph name={glyph} size={20} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <h2 className="truncate text-sm font-semibold">{title}</h2>
+        {sub && (
+          <p className="truncate text-xs text-dim" title={sub}>
+            {sub}
+          </p>
+        )}
+      </div>
+      {action}
+      {golden &&
+        (golden.from_this_machine ? (
+          <span
+            className="mr-1 flex shrink-0 items-center gap-1.5 text-xs text-dim"
+            title="Your other machines are compared to this one."
+          >
+            <Glyph name="star" size={13} className="text-ok" />
+            Primary Rig v{golden.version}
+          </span>
+        ) : (
+          <span className="mr-1 flex shrink-0 items-center gap-2 text-xs text-dim">
+            {behind && shell?.upToSpeed && link("Get Up To Speed", shell.upToSpeed)}
+            {score !== null && (
+              <span className={`text-[15px] font-semibold tabular-nums ${scoreColor(score)}`}>{score}</span>
+            )}
+            <span>{score !== null ? "parity with" : "Compared to"} Primary Rig v{golden.version}</span>
+          </span>
+        ))}
     </div>
   );
 }

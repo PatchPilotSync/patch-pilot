@@ -22,11 +22,18 @@ export function BigFiles({
   onError,
   className = "",
   compact = false,
+  only,
 }: {
   onError: (e: string) => void;
   className?: string;
   /** One notice line that opens to the details, for This machine. */
   compact?: boolean;
+  /**
+   * This machine shows the line in one of two places (decision #127):
+   * `asks` only while the user has something to do (pick a folder, press
+   * Send, free up space), `rest` only while they don't.
+   */
+  only?: "asks" | "rest";
 }) {
   const [view, setView] = useState<TransferView | null>(null);
   const [open, setOpen] = useState(false);
@@ -80,7 +87,12 @@ export function BigFiles({
       ? `${count(view.sendable.length)} your other machines need ${view.sendable.length === 1 ? "is" : "are"} too big for the link`
       : `${count(view.needed)} this machine needs ${view.needed === 1 ? "is" : "are"} too big for the link`;
   const ready = view.dir && !picking;
-  const sendButton = ready && toSend.length > 0 && (
+  // With a folder picked, files send themselves; Send is for when they
+  // don't (too many at once, or turned off in Settings).
+  const sending = toSend.length > 0 && view.auto_send;
+  const asks = !view.dir || !!view.last.no_room || (toSend.length > 0 && !view.auto_send);
+  if (only && (only === "asks") !== asks) return null;
+  const sendButton = ready && toSend.length > 0 && !sending && (
     <Button
       variant={compact ? "link" : "primary"}
       onClick={send}
@@ -120,7 +132,7 @@ export function BigFiles({
                   <span className="shrink-0 text-[11px] text-dim">
                     {formatMb(f.size)} · for {f.machines.join(", ")}
                   </span>
-                  {f.sent && <Badge>Sent, waiting for pickup</Badge>}
+                  {f.sent ? <Badge>Sent, waiting for pickup</Badge> : sending && <Badge>Sending…</Badge>}
                 </li>
               ))}
             </ul>

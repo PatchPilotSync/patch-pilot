@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   backUpNow,
   githubOpen,
@@ -47,14 +47,112 @@ import { groupByApp, summaryOf } from "./BringOver";
 import { Button, Notice, timeAgo } from "./ui";
 import { formatSize } from "./screens/VaultTriage";
 
+/** Everything the Sync & backup line is drawn from, loaded once and kept current. */
+export interface SyncStatus {
+  view: BackupView;
+  setView: (v: BackupView) => void;
+  /** Reload after a backup made by hand. */
+  load: () => void;
+  sync: SyncView;
+  setSync: (v: SyncView) => void;
+  progress: GitHubProgress | null;
+  lanProgress: LanProgress | null;
+}
+
+/** Loads {@link SyncStatus}; null until the first load is in. */
+export function useSyncStatus(onError: (e: string) => void): SyncStatus | null {
+  const [view, setView, load] = useBackupView(onError);
+  const [sync, setSync] = useSyncView(onError, view);
+  const progress = useGitHubProgress(view);
+  const lanProgress = useLanProgress(view);
+  return useMemo(
+    () => (view && sync ? { view, setView, load, sync, setSync, progress, lanProgress } : null),
+    [view, setView, load, sync, setSync, progress, lanProgress],
+  );
+}
+
 /**
- * Sync and backup (decisions #67 and #70): one line on This machine. Once a
- * cloud folder is picked, new and changed templates, scripts and presets keep
- * themselves in sync with linked machines through it, and every change is
- * backed up there. Show opens the folder, the switches and Sync with. On a
- * fresh machine that finds another machine's backup, the line offers to
- * sync with it. `openAt` opens the line (the tray's Keep Files in Sync with no
- * folder picked yet).
+ * Where syncing stands, for the line's words and for This machine's summary:
+ * `unset` no folder picked, `gone` the folder isn't there, `busy` copying
+ * now, `problem` something failed, `offer` a fresh machine found a backup to
+ * sync with, `unlinked` no other machine to sync with, `syncing` on (its
+ * tone says whether it's all in or still on its way), `backed_up` backups
+ * only, `no_backup` nothing yet.
+ */
+export type SyncState =
+  | "unset"
+  | "gone"
+  | "busy"
+  | "problem"
+  | "offer"
+  | "unlinked"
+  | "syncing"
+  | "backed_up"
+  | "no_backup";
+
+/** The Sync & backup line's state, tone and words. */
+export function describeSync(
+  { view, sync, progress, lanProgress }: SyncStatus,
+  fresh: boolean,
+): { state: SyncState; tone: Tone; text: string } {
+  const mine = view.sets.find((s) => s.machine_id === view.this_machine);
+  const others = view.sets.filter((s) => s.machine_id !== view.this_machine && s.backups.length > 0);
+  const where = placeName(view);
+  const latest = mine?.backups[0];
+  if (!view.settings.folder)
+    return {
+      state: "unset",
+      tone: "accent",
+      text: fresh
+        ? "Keep your files in sync through a cloud folder, or sync with another machine's backup."
+        : "Keep templates, scripts and presets in sync between your machines through a cloud folder.",
+    };
+  if (!view.dir)
+    return { state: "gone", tone: "warn", text: "The cloud folder isn't there now (signed out, or not connected)." };
+  if (view.github && progress)
+    return {
+      state: "busy",
+      tone: "accent",
+      text: progress.uploading
+        ? `Uploading ${progress.done.toLocaleString()} of ${plural(progress.total, "file")} to GitHub…`
+        : `Downloading ${progress.done.toLocaleString()} of ${plural(progress.total, "file")} from GitHub…`,
+    };
+  if (view.github_error) return { state: "problem", tone: "warn", text: view.github_error };
+  if (view.lan && lanProgress)
+    return {
+      state: "busy",
+      tone: "accent",
+      text: `Copying ${lanProgress.done.toLocaleString()} of ${plural(lanProgress.total, "file")} from ${lanProgress.from} over your home network…`,
+    };
+  if (view.lan?.error) return { state: "problem", tone: "warn", text: view.lan.error };
+  if (view.error) return { state: "problem", tone: "warn", text: `The last backup didn't finish: ${view.error}` };
+  if (fresh && others.length > 0 && !latest)
+    return {
+      state: "offer",
+      tone: "accent",
+      text: `A backup of ${others[0].machine_name} from ${when(others[0].backups[0].made_at)} is in ${where}. Sync with it?`,
+    };
+  if (view.settings.keep_in_sync) {
+    const [tone, text] = syncLine(sync, where, view.github, view.lan);
+    return { state: sync.linked === 0 ? "unlinked" : "syncing", tone, text };
+  }
+  if (latest)
+    return {
+      state: "backed_up",
+      tone: "ok",
+      text: `Backed up ${timeAgo(latest.made_at)} to ${where}${view.settings.auto ? ", after every change" : ""}. Syncing is off.`,
+    };
+  return { state: "no_backup", tone: "accent", text: `Not backed up yet. Backups go to ${where}.` };
+}
+
+/**
+ * Sync and backup (decisions #67 and #70): one line. Once a cloud folder is
+ * picked, new and changed templates, scripts and presets keep themselves in
+ * sync with linked machines through it, and every change is backed up
+ * there. Show opens the folder, the switches and Sync with. On a fresh
+ * machine that finds another machine's backup, the line offers to sync
+ * with it. `openAt` opens the line (the tray's Keep Files in Sync with no
+ * folder picked yet). Files waiting on a choice follow it.
  */
 export function BackupLine({
   onError,
@@ -68,24 +166,40 @@ export function BackupLine({
   /** Choose what syncs inside Show; Settings lists it on its own instead. */
   choices?: boolean;
 }) {
-  const [view, setView, load] = useBackupView(onError);
-  const [sync, setSync] = useSyncView(onError, view);
-  const progress = useGitHubProgress(view);
-  const lanProgress = useLanProgress(view);
+  const status = useSyncStatus(onError);
+  if (!status) return null;
+  return (
+    <>
+      <SyncNotice status={status} fresh={fresh} openAt={openAt} choices={choices} onError={onError} />
+      <Conflicts sync={status.sync} onSync={status.setSync} onError={onError} />
+    </>
+  );
+}
+
+/** The Sync & backup line itself, from a {@link SyncStatus} loaded by the screen. */
+export function SyncNotice({
+  status,
+  onError,
+  fresh,
+  openAt,
+  choices = true,
+}: {
+  status: SyncStatus;
+  onError: (e: string) => void;
+  fresh: boolean;
+  openAt?: number;
+  choices?: boolean;
+}) {
+  const { view, setView, load, sync, setSync, progress, lanProgress } = status;
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (openAt) setOpen(true);
   }, [openAt]);
 
-  if (!view || !sync) return null;
-
-  const mine = view.sets.find((s) => s.machine_id === view.this_machine);
-  const others = view.sets.filter((s) => s.machine_id !== view.this_machine && s.backups.length > 0);
-  const where = placeName(view);
-  const latest = mine?.backups[0];
   const syncing = view.settings.keep_in_sync;
-  const offerRestore = fresh && others.length > 0 && !latest;
+  const { state, tone, text } = describeSync(status, fresh);
+  const offerRestore = state === "offer";
 
   async function now() {
     setBusy(true);
@@ -110,91 +224,49 @@ export function BackupLine({
     }
   }
 
-  let tone: Tone = "ok";
-  let text: ReactNode;
-  if (!view.settings.folder) {
-    tone = "accent";
-    text = fresh
-      ? "Keep your files in sync through a cloud folder, or sync with another machine's backup."
-      : "Keep templates, scripts and presets in sync between your machines through a cloud folder.";
-  } else if (!view.dir) {
-    tone = "warn";
-    text = "The cloud folder isn't there now (signed out, or not connected).";
-  } else if (view.github && progress) {
-    tone = "accent";
-    text = progress.uploading
-      ? `Uploading ${progress.done.toLocaleString()} of ${plural(progress.total, "file")} to GitHub…`
-      : `Downloading ${progress.done.toLocaleString()} of ${plural(progress.total, "file")} from GitHub…`;
-  } else if (view.github_error) {
-    tone = "warn";
-    text = view.github_error;
-  } else if (view.lan && lanProgress) {
-    tone = "accent";
-    text = `Copying ${lanProgress.done.toLocaleString()} of ${plural(lanProgress.total, "file")} from ${lanProgress.from} over your home network…`;
-  } else if (view.lan?.error) {
-    tone = "warn";
-    text = view.lan.error;
-  } else if (view.error) {
-    tone = "warn";
-    text = `The last backup didn't finish: ${view.error}`;
-  } else if (offerRestore) {
-    tone = "accent";
-    text = `A backup of ${others[0].machine_name} from ${when(others[0].backups[0].made_at)} is in ${where}. Sync with it?`;
-  } else if (syncing) {
-    [tone, text] = syncLine(sync, where, view.github, view.lan);
-  } else if (latest) {
-    text = `Backed up ${timeAgo(latest.made_at)} to ${where}${view.settings.auto ? ", after every change" : ""}. Syncing is off.`;
-  } else {
-    tone = "accent";
-    text = `Not backed up yet. Backups go to ${where}.`;
-  }
-
   return (
-    <>
-      <Notice
-        tone={tone}
-        icon="sync"
-        text={
-          <span className="text-dim" title={view.dir ?? undefined}>
-            <span className="font-medium text-fg">Sync &amp; backup</span> · {text}
-          </span>
-        }
-        actions={
-          view.dir &&
-          !offerRestore && (
-            <>
-              {view.github && (
-                <Button
-                  variant="quiet"
-                  className="h-6 shrink-0 px-2"
-                  title={`Open ${view.github} on GitHub`}
-                  onClick={() => githubOpen("repo").catch((e) => onError(String(e)))}
-                >
-                  View on GitHub
-                </Button>
-              )}
-              {progress || lanProgress ? null : syncing ? (
-                // Looks on its own too; this is for "why hasn't it come over yet?".
-                <Button variant="link" onClick={check} disabled={busy} className="h-6 shrink-0 px-2">
-                  {busy ? "Checking…" : view.github_error || view.lan?.error ? "Try now" : "Check now"}
-                </Button>
-              ) : (
-                // Backups run on their own while syncing; the button is for by-hand backups.
-                <Button variant="link" onClick={now} disabled={busy || view.running} className="h-6 shrink-0 px-2">
-                  {busy || view.running ? "Backing up…" : "Back up now"}
-                </Button>
-              )}
-            </>
-          )
-        }
-        open={open}
-        onToggle={() => setOpen((o) => !o)}
-        toggle={[view.settings.folder ? (offerRestore ? "Sync with…" : "Show") : "Set up", "Hide"]}
-      >
-        <Details view={view} onView={setView} sync={sync} onSync={setSync} choices={choices} onError={onError} />
-      </Notice>
-      <Conflicts sync={sync} onSync={setSync} onError={onError} />
-    </>
+    <Notice
+      tone={tone}
+      icon="sync"
+      text={
+        <span className="text-dim" title={view.dir ?? undefined}>
+          <span className="font-medium text-fg">Sync &amp; backup</span> · {text}
+        </span>
+      }
+      actions={
+        view.dir &&
+        !offerRestore && (
+          <>
+            {view.github && (
+              <Button
+                variant="quiet"
+                className="h-6 shrink-0 px-2"
+                title={`Open ${view.github} on GitHub`}
+                onClick={() => githubOpen("repo").catch((e) => onError(String(e)))}
+              >
+                View on GitHub
+              </Button>
+            )}
+            {progress || lanProgress ? null : syncing ? (
+              // Looks on its own too; this is for "why hasn't it come over yet?".
+              <Button variant="link" onClick={check} disabled={busy} className="h-6 shrink-0 px-2">
+                {busy ? "Checking…" : view.github_error || view.lan?.error ? "Try now" : "Check now"}
+              </Button>
+            ) : (
+              // Backups run on their own while syncing; the button is for by-hand backups.
+              <Button variant="link" onClick={now} disabled={busy || view.running} className="h-6 shrink-0 px-2">
+                {busy || view.running ? "Backing up…" : "Back up now"}
+              </Button>
+            )}
+          </>
+        )
+      }
+      open={open}
+      onToggle={() => setOpen((o) => !o)}
+      toggle={[view.settings.folder ? (offerRestore ? "Sync with…" : "Show") : "Set up", "Hide"]}
+    >
+      <Details view={view} onView={setView} sync={sync} onSync={setSync} choices={choices} onError={onError} />
+    </Notice>
   );
 }
 
@@ -541,11 +613,13 @@ function useSyncView(onError: (e: string) => void, backup: BackupView | null) {
 }
 
 /**
- * Files changed here and on another machine: nothing is replaced until the
- * user picks a copy, and no conflicted-copy files are made. The other copy
- * stays in that machine's backup folder meanwhile.
+ * Files changed here and on another machine, while Settings says to ask
+ * (decision #127; otherwise they settle themselves and this shows nothing):
+ * nothing is replaced until the user picks a copy, and no conflicted-copy
+ * files are made. The other copy stays in that machine's backup folder
+ * meanwhile.
  */
-function Conflicts({
+export function Conflicts({
   sync,
   onSync,
   onError,
@@ -900,6 +974,8 @@ export function SyncHint() {
 function SyncSummary({ sync }: { sync: SyncView }) {
   const sources = sync.last?.sources ?? [];
   const missing = sync.last?.missing_places ?? [];
+  const [how, setHow] = useState(false);
+  const waiting = sources.filter((s) => s.linked && s.undecided > 0);
   return (
     <div className="flex flex-col gap-0.5 text-[11px] text-dim">
       {sources.map((s) => (
@@ -926,13 +1002,78 @@ function SyncSummary({ sync }: { sync: SyncView }) {
           {missing.length === 1 ? "Live Place" : "Live Places"} whose folder isn't on this machine yet: {missing.join(", ")}.
         </p>
       )}
-      <p>
-        When two machines first sync, the Primary Rig's copy of a file wins. After that, new, changed and renamed files
-        travel both ways, and so do Reaper's shortcuts, menus and mouse modifiers and Live's Collection names and Places
-        in Dropbox or another cloud folder (once the app is closed). Deleted files and machine settings (audio device,
-        MIDI, plug-in folders) never sync.
-      </p>
+      {waiting.map((s) => (
+        <p key={s.machine_id}>
+          {plural(s.undecided, "file")} changed here and on {s.machine_name} will settle once Patch Pilot is updated
+          there.
+        </p>
+      ))}
+      <Settled sync={sync} />
+      <div>
+        <Button variant="link" className="h-5 px-0 text-[11px]" onClick={() => setHow(!how)}>
+          How syncing works {how ? "▾" : "▸"}
+        </Button>
+        {how && (
+          <p className="mt-0.5 leading-relaxed">
+            When two machines first sync, the Primary Rig's copy of a file wins. After that, new, changed and renamed
+            files travel both ways, and so do Reaper's shortcuts, menus and mouse modifiers and Live's Collection names
+            and Places in Dropbox or another cloud folder (once the app is closed). {RULE_TEXT[sync.rule]} Deleted
+            files and machine settings (audio device, MIDI, plug-in folders) never sync.
+          </p>
+        )}
+      </div>
       {sync.error && <p className="text-warn">{sync.error}</p>}
+    </div>
+  );
+}
+
+/** What happens to a file changed on two machines, by Settings' rule (decision #127). */
+const RULE_TEXT = {
+  newest:
+    "A file changed on two machines keeps its newest copy on both; the older one is saved first, so History can bring it back.",
+  primary:
+    "A file changed on two machines keeps the Primary Rig's machine's copy; the other is saved first, so History can bring it back.",
+  ask: "A file changed on two machines waits for you to pick a copy.",
+} as const;
+
+/**
+ * Files changed on two machines that settled themselves (decision #127):
+ * one quiet line that opens to which copy each kept. Nothing to do here;
+ * it's a record, and History undoes any of them.
+ */
+function Settled({ sync }: { sync: SyncView }) {
+  const [open, setOpen] = useState(false);
+  const list = sync.settled ?? [];
+  if (list.length === 0) return null;
+  const total = Math.max(sync.settled_count ?? 0, list.length);
+  return (
+    <div>
+      <Button variant="link" className="h-5 px-0 text-[11px]" onClick={() => setOpen(!open)}>
+        {plural(total, "file")} changed on two machines settled on {total === 1 ? "its" : "their"} own{" "}
+        {open ? "▾" : "▸"}
+      </Button>
+      {open && (
+        <>
+          <ul className="mt-0.5 max-h-48 overflow-auto">
+            {list.map((f) => (
+              <li key={`${f.root}/${f.rel}`} className="flex h-5 items-center gap-2">
+                <span className="min-w-0 flex-1 truncate text-fg" title={f.rel}>
+                  {f.rel.slice(f.rel.lastIndexOf("/") + 1)}
+                  <span className="text-dim"> · {f.kind}</span>
+                </span>
+                <span className="shrink-0">
+                  {f.kept_here ? "kept this machine's" : `used ${f.machine_name}'s`} · {timeAgo(f.at)}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-0.5">
+            {total > list.length && `The latest ${list.length} of ${total.toLocaleString()}. `}
+            {sync.rule === "primary" ? "The Primary Rig's copy" : "The newest copy"} was kept. A copy replaced here is
+            in History, under Kept in sync; one replaced on another machine is in that machine's History.
+          </p>
+        </>
+      )}
     </div>
   );
 }

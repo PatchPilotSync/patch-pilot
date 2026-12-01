@@ -122,6 +122,12 @@ pub struct BackedUpFile {
     /// Bring over sends it (key maps spelled portably).
     pub hash: ContentHash,
     pub size: u64,
+    /// When this copy was last changed on its machine, Unix seconds: the
+    /// file's modified time when a backup first held this copy. Decides
+    /// which copy is newer when a file changed on two machines (decision
+    /// #127). `None` in backups made before 0.4.60.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_at: Option<i64>,
 }
 
 impl BackedUpFile {
@@ -148,6 +154,11 @@ pub struct Backup {
     /// machines don't take its copies of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_synced: Vec<String>,
+    /// Its files say when they last changed ([`BackedUpFile::changed_at`]).
+    /// A backup without them is made again once, even with nothing changed,
+    /// so linked machines learn the times.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub times: bool,
     /// The machine's folder in the backup.
     #[serde(skip)]
     pub folder: PathBuf,
@@ -259,6 +270,7 @@ pub fn back_up_with(
                 path: format!("Installer Vault/{VAULT_INDEX}"),
                 hash: patchpilot_sync::content_hash(&bytes),
                 size: bytes.len() as u64,
+                changed_at: modified_secs(&root.join(VAULT_INDEX)),
             },
             bytes,
         ));
@@ -274,8 +286,22 @@ pub fn back_up_with(
     let same_list = prev.as_ref().is_some_and(|p| {
         let a: HashSet<_> = p.files.iter().map(|f| (&f.path, &f.hash)).collect();
         let b: HashSet<_> = current.iter().map(|(f, _)| (&f.path, &f.hash)).collect();
-        a == b && p.not_synced == not_synced
+        a == b && p.not_synced == not_synced && p.times
     });
+    // A copy the last backup already held keeps the time it had there: a
+    // file rewritten with the same contents didn't change.
+    if let Some(p) = &prev {
+        let was: HashMap<&str, &BackedUpFile> =
+            p.files.iter().map(|f| (f.path.as_str(), f)).collect();
+        for (f, _) in &mut current {
+            if let Some(old) = was.get(f.path.as_str())
+                && old.hash == f.hash
+                && old.changed_at.is_some()
+            {
+                f.changed_at = old.changed_at;
+            }
+        }
+    }
     let files_dir = folder.join(FILES);
     let all_there = current.iter().all(|(f, _)| {
         std::fs::metadata(below(&files_dir, &f.path)).is_ok_and(|m| m.len() == f.size)
@@ -336,6 +362,7 @@ pub fn back_up_with(
         files: current.into_iter().map(|(f, _)| f).collect(),
         scan,
         not_synced: not_synced.to_vec(),
+        times: true,
         folder: folder.clone(),
     };
     let json = serde_json::to_vec_pretty(&backup).map_err(|e| e.to_string())?;
@@ -370,6 +397,13 @@ yourself if you need the space.
 ";
 
 type WithBytes = (BackedUpFile, Vec<u8>);
+
+/// When the file at `path` was last modified, Unix seconds.
+pub(crate) fn modified_secs(path: &Path) -> Option<i64> {
+    let at = std::fs::metadata(path).ok()?.modified().ok()?;
+    let secs = at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    i64::try_from(secs).ok()
+}
 
 /// The files to back up from `scan`, with their bytes; the scan narrowed to
 /// them; and the paths that couldn't be backed up.
@@ -430,6 +464,7 @@ fn collect(scan: &Manifest) -> (Vec<WithBytes>, Manifest, Vec<SkippedFile>) {
                 path: shown_path(root, rel, &presets),
                 hash,
                 size: bytes.len() as u64,
+                changed_at: modified_secs(&path),
             },
             bytes,
         ));
@@ -1126,6 +1161,45 @@ mod tests {
             (f.too_big, f.error.as_deref()),
             (Some(MAX_BACKUP_BYTES + 1), None)
         );
+    }
+
+    #[test]
+    fn says_when_each_copy_last_changed_and_keeps_that_for_the_same_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let reaper = tmp.path().join("REAPER");
+        let dir = tmp.path().join(FOLDER_NAME);
+        let touch = |rel: &str, secs: u64| {
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+            let file = std::fs::File::options()
+                .write(true)
+                .open(below(&reaper, rel));
+            file.unwrap().set_modified(at).unwrap();
+        };
+        put(&reaper, DRUMS, "drums v1");
+        put(&reaper, VOCAL, "vocal");
+        touch(DRUMS, 5_000);
+        touch(VOCAL, 6_000);
+        let mut store = Store::open_in_memory().unwrap();
+        let rels = [DRUMS, VOCAL];
+        let manifest = scan("pc", "Studio PC", &reaper, &rels);
+        store
+            .save_manifest(&manifest, SnapshotReason::Scan, 1)
+            .unwrap();
+        back_up(&store, "pc", None, &dir, 1_000).unwrap();
+        let at = |rel: &str| {
+            let b = latest(&dir.join("Studio PC")).unwrap();
+            assert!(b.times);
+            b.files.iter().find(|f| f.rel == rel).unwrap().changed_at
+        };
+        assert_eq!((at(DRUMS), at(VOCAL)), (Some(5_000), Some(6_000)));
+
+        // Saved again with the same contents, while the other really
+        // changed: only the changed one gets a new time.
+        touch(DRUMS, 8_000);
+        put(&reaper, VOCAL, "vocal v2");
+        touch(VOCAL, 9_000);
+        back_up(&store, "pc", None, &dir, 2_000).unwrap();
+        assert_eq!((at(DRUMS), at(VOCAL)), (Some(5_000), Some(9_000)));
     }
 
     #[test]
