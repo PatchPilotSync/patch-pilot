@@ -257,18 +257,32 @@ export default function App() {
           </span>
           {(
             [
-              ["rig", "This machine"],
-              ["compare", "Compare"],
-              ["vault", "Vault"],
-              ["history", "History"],
-              ...(setup?.active || tab === "setup" ? ([["setup", "Set up"]] as const) : []),
+              ["rig", "This machine", "What's on this machine: its plug-ins, apps, drives, and whether its files are in sync."],
+              [
+                "compare",
+                "Compare",
+                "Each machine measured against the Primary Rig, the saved setup every machine aims for, with what's missing or different.",
+              ],
+              [
+                "vault",
+                "Vault",
+                "Your plug-in installers, kept in a folder of your own so a new machine can be set up without hunting for downloads.",
+              ],
+              ["history", "History", "Every change Patch Pilot found or made on this machine, with Undo."],
+              ...(setup?.active || tab === "setup"
+                ? ([["setup", "Set up", "The checklist for getting this machine ready."]] as const)
+                : []),
             ] as const
-          ).map(([t, label]) => (
+          ).map(([t, label, hint]) => (
             <NavTab
               key={t}
               active={tab === t}
               disabled={t === "compare" && !canCompare}
-              title={t === "compare" && !canCompare ? "Make a Primary Rig first" : undefined}
+              title={
+                t === "compare" && !canCompare
+                  ? "Nothing to compare with yet. Make a Primary Rig first, on This machine."
+                  : hint
+              }
               onClick={() => setTab(t)}
             >
               {label}
@@ -279,7 +293,9 @@ export default function App() {
           ))}
           <span className="flex-1" />
           <SyncBadge status={sync} onClick={() => setLinking("choose")} />
-          <NavTab onClick={() => setTour(true)}>How it works</NavTab>
+          <NavTab onClick={() => setTour(true)} title="A short tour of what Patch Pilot does.">
+            How it works
+          </NavTab>
           <NavTab active={tab === "settings"} onClick={() => setTab("settings")}>
             Settings
           </NavTab>
