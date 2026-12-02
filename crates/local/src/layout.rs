@@ -336,7 +336,9 @@ fn my_turn(rig: &Rig, since: &mut Option<i64>, now: i64) -> bool {
 /// machine's backups don't use and nothing has backed up into for a month.
 fn left_backup(folder: &Path, backups: &BackupSettings, now: i64) -> Option<PathBuf> {
     let old = folder.join(backup::FOLDER_NAME);
-    let in_use = applies(backups) && backups.folder.as_deref() == Some(folder);
+    // The folder backups go to (a GitHub or home-network copy in app-data
+    // too, whose `Patch Pilot Backup` is live) is never a leftover.
+    let in_use = backups.folder.as_deref() == Some(folder);
     if in_use || !old.is_dir() {
         return None;
     }
@@ -781,6 +783,13 @@ mod tests {
             &mut || true,
         )
         .unwrap();
+        assert!(old.is_dir());
+        // Nor when it's the GitHub copy in app-data, with transfers there too.
+        let github = BackupSettings {
+            service: Some(crate::github::SERVICE.into()),
+            ..settings(&cloud)
+        };
+        settle_transfers(&mut t, &github, &mut || Some(READY), NOW, &mut || true).unwrap();
         assert!(old.is_dir());
 
         settle_t(&mut t, Some(READY), NOW);

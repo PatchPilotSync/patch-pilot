@@ -114,8 +114,8 @@ export function describeSync(
       state: "busy",
       tone: "accent",
       text: progress.uploading
-        ? `Uploading ${progress.done.toLocaleString()} of ${plural(progress.total, "file")} to GitHub…`
-        : `Downloading ${progress.done.toLocaleString()} of ${plural(progress.total, "file")} from GitHub…`,
+        ? `Uploading ${progress.done.toLocaleString()} of ${plural(progress.total, "changed file")} to GitHub…`
+        : `Downloading ${progress.done.toLocaleString()} of ${plural(progress.total, "changed file")} from GitHub…`,
     };
   if (view.github_error) return { state: "problem", tone: "warn", text: view.github_error };
   if (view.lan && lanProgress)

@@ -14,7 +14,6 @@
 //! No network here: the app talks to GitHub through [`Remote`].
 
 use std::collections::{BTreeMap, HashSet};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -27,6 +26,7 @@ pub const SERVICE: &str = "github";
 const SETTINGS_FILE: &str = "github.json";
 const TOKEN_FILE: &str = "github-token";
 const INDEX_FILE: &str = "github-index.json";
+const TREE_FILE: &str = "github-tree.json";
 const MIRROR: &str = "GitHub";
 /// GitHub refuses files over 100 MB; backups stop at 64 MB anyway.
 pub const MAX_FILE_BYTES: u64 = 95 * 1024 * 1024;
@@ -132,7 +132,7 @@ pub fn save_token(app_dir: &Path, token: &str) -> Result<(), String> {
 
 /// Sign out: forget the token and the repo. The copy in app-data stays.
 pub fn forget(app_dir: &Path) -> Result<(), String> {
-    for name in [TOKEN_FILE, SETTINGS_FILE, INDEX_FILE] {
+    for name in [TOKEN_FILE, SETTINGS_FILE, INDEX_FILE, TREE_FILE] {
         match std::fs::remove_file(app_dir.join(name)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
             _ => {}
@@ -184,15 +184,6 @@ pub fn blob_id(bytes: &[u8]) -> String {
     h.digest().to_string()
 }
 
-/// A file in the repo at a commit.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemoteFile {
-    /// `/`-separated, from the repo's root.
-    pub path: String,
-    /// Its [`blob_id`].
-    pub id: String,
-}
-
 /// One entry of a tree as GitHub lists it, its path from that tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeEntry {
@@ -200,52 +191,116 @@ pub struct TreeEntry {
     pub id: String,
     /// A folder; otherwise a file (links and submodules are left out).
     pub is_tree: bool,
+    /// A file's size in bytes (0 for a folder).
+    pub size: u64,
 }
 
 /// A tree's entries, and whether GitHub cut the list short.
 pub type Listing = (Vec<TreeEntry>, bool);
 
-/// Every file under `tree`. `list` lists a tree, all the way down when
-/// asked, and says when GitHub cut that listing short (it stops at about
-/// 100,000 entries or 7 MB). A folder whose whole listing is too big is
-/// listed one level, and each folder in it on its own, so any size of repo
-/// can be read.
+/// The repo's files and folders as last listed, kept in app-data, so the
+/// next sync lists only folders that changed since (a folder's ID changes
+/// exactly when something inside it does). Each entry: path -> (ID, is a
+/// folder, size).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreeCache {
+    /// The commit and root tree listed.
+    #[serde(default)]
+    pub commit: String,
+    #[serde(default)]
+    pub tree: String,
+    #[serde(default)]
+    pub entries: BTreeMap<String, (String, bool, u64)>,
+}
+
+impl TreeCache {
+    /// Every file: path -> blob ID.
+    fn files(&self) -> BTreeMap<String, String> {
+        self.entries
+            .iter()
+            .filter(|(_, (_, is_tree, _))| !is_tree)
+            .map(|(p, (id, _, _))| (p.clone(), id.clone()))
+            .collect()
+    }
+
+    fn size(&self, path: &str) -> u64 {
+        self.entries.get(path).map_or(0, |e| e.2)
+    }
+}
+
+pub fn load_tree_cache(app_dir: &Path) -> TreeCache {
+    std::fs::read(app_dir.join(TREE_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_tree_cache(app_dir: &Path, cache: &TreeCache) -> Result<(), String> {
+    let json = serde_json::to_vec(cache).expect("tree cache serializes");
+    write_atomic(&app_dir.join(TREE_FILE), &json)
+}
+
+/// Every file and folder under the tree `root`, listing only what changed
+/// since `cache`. `list` lists a tree, all the way down when asked, and
+/// says when GitHub cut that listing short (it stops at about 100,000
+/// entries or 7 MB). A folder seen before is listed one level and only its
+/// changed folders looked into; a new folder is listed whole (one level at
+/// a time when it's too big), so any size of repo can be read.
 pub fn walk_tree(
     list: &dyn Fn(&str, bool) -> Result<Listing, String>,
-    tree: &str,
-) -> Result<Vec<RemoteFile>, String> {
-    let mut out = Vec::new();
-    let mut todo = vec![(tree.to_owned(), String::new())];
-    while let Some((tree, prefix)) = todo.pop() {
-        let (entries, cut) = list(&tree, true)?;
-        let (entries, recursive) = if cut {
+    root: &str,
+    cache: &TreeCache,
+) -> Result<BTreeMap<String, (String, bool, u64)>, String> {
+    let old = &cache.entries;
+    if cache.tree == root {
+        return Ok(old.clone());
+    }
+    let mut out = BTreeMap::new();
+    // (tree, prefix, seen before)
+    let mut todo = vec![(root.to_owned(), String::new(), !cache.tree.is_empty())];
+    while let Some((tree, prefix, seen)) = todo.pop() {
+        let (entries, whole) = if seen {
             (list(&tree, false)?.0, false)
         } else {
-            (entries, true)
+            let (entries, cut) = list(&tree, true)?;
+            if cut {
+                (list(&tree, false)?.0, false)
+            } else {
+                (entries, true)
+            }
         };
         for e in entries {
             let path = format!("{prefix}{}", e.path);
-            if !e.is_tree {
-                out.push(RemoteFile { path, id: e.id });
-            } else if !recursive {
-                todo.push((e.id, format!("{path}/")));
+            if e.is_tree && !whole {
+                match old.get(&path) {
+                    Some((id, true, _)) if *id == e.id => {
+                        let from = format!("{path}/");
+                        let to = format!("{path}0");
+                        out.extend(old.range(from..to).map(|(p, v)| (p.clone(), v.clone())));
+                    }
+                    Some((_, true, _)) => todo.push((e.id.clone(), format!("{path}/"), true)),
+                    _ => todo.push((e.id.clone(), format!("{path}/"), false)),
+                }
             }
+            out.insert(path, (e.id, e.is_tree, e.size));
         }
     }
     Ok(out)
 }
 
-/// The repo, as the app reaches it: reads through GitHub's REST API, a big
-/// first pull as one archive, and pushes over Git's own smart HTTP protocol,
-/// which takes thousands of files in one request.
+/// The repo, as the app reaches it: lists through GitHub's REST API, and
+/// fetches and pushes over Git's own smart HTTP protocol, which carries
+/// thousands of files in one request.
 pub trait Remote {
     /// The branch's latest commit (making a first one in an empty repo).
     fn head(&self) -> Result<String, String>;
-    /// Every file at `commit`.
-    fn files(&self, commit: &str) -> Result<Vec<RemoteFile>, String>;
-    fn download(&self, id: &str) -> Result<Vec<u8>, String>;
-    /// The whole repo at `commit` as a `.tar.gz` (one folder at its top).
-    fn archive(&self, commit: &str) -> Result<Box<dyn Read + '_>, String>;
+    /// The root tree of `commit`.
+    fn tree_of(&self, commit: &str) -> Result<String, String>;
+    /// A tree's entries, all the way down when `recursive` (see [`walk_tree`]).
+    fn list(&self, tree: &str, recursive: bool) -> Result<Listing, String>;
+    /// Send a `git-upload-pack` request ([`gitpack::fetch_request`]); the
+    /// server's response.
+    fn fetch(&self, body: Vec<u8>) -> Result<Vec<u8>, String>;
     /// Send a `git-receive-pack` request ([`gitpack::receive_pack_request`]);
     /// the server's response.
     fn receive_pack(&self, body: Vec<u8>) -> Result<Vec<u8>, String>;
@@ -261,8 +316,13 @@ pub struct Progress {
     pub total: usize,
 }
 
-/// More files than this to bring in come as one archive, not one by one.
-const ARCHIVE_OVER: usize = if cfg!(test) { 5 } else { 50 };
+/// One fetch asks for at most this many files, or about this many bytes,
+/// so a big first pull goes in parts and a dropped line loses one part.
+const FETCH_FILES: usize = if cfg!(test) { 4 } else { 2000 };
+const FETCH_BYTES: u64 = 64 * 1024 * 1024;
+/// A listing that would take away more than this share of the copy's other
+/// machines' files (and more than a few) is taken to be wrong.
+const REMOVE_AT_MOST: usize = 100;
 /// One push carries at most this much: a big first upload goes in parts,
 /// each a commit, so a dropped connection loses one part at most.
 const PUSH_BYTES: u64 = 96 * 1024 * 1024;
@@ -293,6 +353,7 @@ pub fn sync(
     machine_name: &str,
     settings: &mut GitHubSettings,
     index: &mut FileIndex,
+    cache: &mut TreeCache,
     now: i64,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<GitHubReport, String> {
@@ -314,13 +375,24 @@ pub fn sync(
     let mut moved = 0;
     // Files to send when the first part went: the total progress counts.
     let mut upload_total: Option<usize> = None;
+    // The commit just pushed and its files: the next part goes on it
+    // without asking GitHub, whose answer can lag a push by a moment.
+    let mut pushed: Option<(String, BTreeMap<String, String>)> = None;
     loop {
-        let head = remote.head()?;
-        let theirs: BTreeMap<String, String> = remote
-            .files(&head)?
-            .into_iter()
-            .map(|f| (f.path, f.id))
-            .collect();
+        let (head, theirs) = match pushed.take() {
+            Some(known) => known,
+            None => {
+                let head = remote.head()?;
+                if cache.commit != head || cache.tree.is_empty() {
+                    let tree = remote.tree_of(&head)?;
+                    let list = |t: &str, recursive: bool| remote.list(t, recursive);
+                    cache.entries = walk_tree(&list, &tree, cache)?;
+                    cache.tree = tree;
+                    cache.commit = head.clone();
+                }
+                (head, cache.files())
+            }
+        };
         let here = local_files(dir, index)?;
 
         // Pull: outside this machine's folder the copy follows the repo.
@@ -335,6 +407,20 @@ pub fn sync(
                 report.unsafe_paths.push(path.clone());
             }
         }
+        let gone: Vec<&String> = here
+            .keys()
+            .filter(|p| !in_mine(p) && !theirs.contains_key(*p))
+            .collect();
+        let others = here.keys().filter(|p| !in_mine(p)).count();
+        if gone.len() > REMOVE_AT_MOST && gone.len() * 2 > others {
+            // Machines never take their folders away; a listing that says
+            // so was cut off somewhere.
+            return Err(format!(
+                "GitHub's list of files looked incomplete ({} of {others} files missing), \
+                 so nothing was changed. Patch Pilot tries again shortly.",
+                gone.len()
+            ));
+        }
         let total = wanted.len();
         if total > 0 {
             let mut done = 0;
@@ -343,44 +429,48 @@ pub fn sync(
                 done,
                 total,
             });
-            if total > ARCHIVE_OVER {
-                let archive = remote.archive(&head)?;
-                extract(archive, dir, &mut wanted, &mut || {
+            // Only the files missing here, in parts, each one request.
+            let wanted: Vec<(&String, &String)> = wanted.iter().collect();
+            let mut start = 0;
+            while start < wanted.len() {
+                let (mut end, mut bytes) = (start, 0u64);
+                while end < wanted.len()
+                    && end - start < FETCH_FILES
+                    && (end == start || bytes < FETCH_BYTES)
+                {
+                    bytes += cache.size(wanted[end].0);
+                    end += 1;
+                }
+                let part = &wanted[start..end];
+                let ids: std::collections::BTreeSet<&str> =
+                    part.iter().map(|(_, id)| id.as_str()).collect();
+                let ids: Vec<&str> = ids.into_iter().collect();
+                let blobs = gitpack::fetched_blobs(&remote.fetch(gitpack::fetch_request(&ids))?)?;
+                for (path, id) in part {
+                    let body = blobs
+                        .get(*id)
+                        .ok_or_else(|| format!("GitHub didn't send {path}."))?;
+                    let target = below(dir, path);
+                    write_atomic(&target, body)?;
+                    index.note(path, &target, id);
                     done += 1;
-                    if done % 100 == 0 {
+                    if done % 100 == 0 || done == total {
                         progress(Progress {
                             uploading: false,
                             done,
                             total,
                         });
                     }
-                })?;
-            }
-            // What the archive didn't have (or a small pull), file by file.
-            for (path, id) in &wanted {
-                let bytes = remote.download(id)?;
-                if blob_id(&bytes) != *id {
-                    return Err(format!("GitHub sent a different copy of {path}."));
                 }
-                write_atomic(&below(dir, path), &bytes)?;
-                done += 1;
-                if done % 20 == 0 {
-                    progress(Progress {
-                        uploading: false,
-                        done,
-                        total,
-                    });
-                }
+                start = end;
             }
             report.pulled += total;
         }
-        for path in here.keys() {
-            if !in_mine(path) && !theirs.contains_key(path) {
-                let target = below(dir, path);
-                std::fs::remove_file(&target).map_err(|e| format!("{}: {e}", target.display()))?;
-                remove_empty_parents(&target, dir);
-                report.pulled += 1;
-            }
+        for path in gone {
+            let target = below(dir, path);
+            std::fs::remove_file(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+            remove_empty_parents(&target, dir);
+            report.pulled += 1;
         }
 
         // Push: in this machine's folder the repo follows the copy.
@@ -484,7 +574,7 @@ pub fn sync(
         match gitpack::push_status(&remote.receive_pack(body)?) {
             gitpack::PushStatus::Ok => {
                 report.pushed += n;
-                settings.head = Some(commit_id);
+                settings.head = Some(commit_id.clone());
                 progress(Progress {
                     uploading: true,
                     done: done + n,
@@ -494,6 +584,7 @@ pub fn sync(
                     settings.synced_at = Some(now);
                     return Ok(report);
                 }
+                pushed = Some((commit_id, files));
             }
             // Git says "failed to update ref" when the branch moved; GitHub
             // may word it otherwise. Either way, a moved branch goes again.
@@ -520,43 +611,6 @@ fn git_can_hold(path: &str) -> bool {
     !path
         .split('/')
         .any(|c| c.eq_ignore_ascii_case(".git") || c.eq_ignore_ascii_case(".gitmodules"))
-}
-
-/// Write the files of a `.tar.gz` of the repo that are in `wanted` (and are
-/// the copy it names) into `dir`, taking each off `wanted`.
-fn extract(
-    archive: Box<dyn Read + '_>,
-    dir: &Path,
-    wanted: &mut BTreeMap<String, String>,
-    tick: &mut dyn FnMut(),
-) -> Result<(), String> {
-    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive));
-    let broken = |e: std::io::Error| format!("The download from GitHub broke off: {e}");
-    for entry in tar.entries().map_err(broken)? {
-        let mut entry = entry.map_err(broken)?;
-        if !entry.header().entry_type().is_file() {
-            continue;
-        }
-        // GitHub puts everything in one `owner-repo-commit/` folder.
-        let path = entry.path().map_err(broken)?;
-        let rel = path
-            .components()
-            .skip(1)
-            .map(|c| c.as_os_str().to_string_lossy().into_owned())
-            .collect::<Vec<_>>()
-            .join("/");
-        let Some(id) = wanted.get(&rel) else {
-            continue;
-        };
-        let mut body = Vec::with_capacity(entry.size() as usize);
-        entry.read_to_end(&mut body).map_err(broken)?;
-        if blob_id(&body) == *id {
-            write_atomic(&below(dir, &rel), &body)?;
-            wanted.remove(&rel);
-            tick();
-        }
-    }
-    Ok(())
 }
 
 /// Every file in the copy, by `/`-separated path, with its blob ID. Files
@@ -621,10 +675,14 @@ mod tests {
         pushes: Cell<usize>,
         /// The connection drops on this push (counting from 1).
         drop_push: Cell<Option<usize>>,
-        archives: Cell<usize>,
-        /// A file the archive leaves out.
-        archive_skips: RefCell<Option<String>>,
-        downloads: Cell<usize>,
+        /// Fetch requests, and files fetched.
+        fetches: Cell<usize>,
+        fetched: Cell<usize>,
+        /// Tree listings asked for.
+        lists: Cell<usize>,
+        /// Listings leave out everything under this folder, as a listing
+        /// cut off without saying so would.
+        hide: RefCell<Option<String>>,
     }
 
     impl FakeRepo {
@@ -636,9 +694,10 @@ mod tests {
                 received: Cell::new(0),
                 pushes: Cell::new(0),
                 drop_push: Cell::new(None),
-                archives: Cell::new(0),
-                archive_skips: RefCell::default(),
-                downloads: Cell::new(0),
+                fetches: Cell::new(0),
+                fetched: Cell::new(0),
+                lists: Cell::new(0),
+                hide: RefCell::default(),
             };
             r.commit_files(&BTreeMap::new(), "Start");
             r
@@ -697,6 +756,37 @@ mod tests {
                 }
             }
         }
+        /// A tree's entries as GitHub lists them.
+        fn entries(&self, tree: &str, prefix: &str, recursive: bool, out: &mut Vec<TreeEntry>) {
+            let body = self.object(tree, Kind::Tree);
+            let mut rest = body.as_slice();
+            while !rest.is_empty() {
+                let nul = rest.iter().position(|&b| b == 0).unwrap();
+                let entry = std::str::from_utf8(&rest[..nul]).unwrap();
+                let (mode, name) = entry.split_once(' ').unwrap();
+                let id: String = rest[nul + 1..nul + 21]
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                rest = &rest[nul + 21..];
+                let path = format!("{prefix}{name}");
+                let is_tree = mode == "40000";
+                let size = if is_tree {
+                    0
+                } else {
+                    self.object(&id, Kind::Blob).len() as u64
+                };
+                out.push(TreeEntry {
+                    path: path.clone(),
+                    id: id.clone(),
+                    is_tree,
+                    size,
+                });
+                if is_tree && recursive {
+                    self.entries(&id, &format!("{path}/"), true, out);
+                }
+            }
+        }
         fn latest(&self) -> BTreeMap<String, String> {
             self.files_at(&self.head.borrow().clone())
         }
@@ -730,37 +820,29 @@ mod tests {
         fn head(&self) -> Result<String, String> {
             Ok(self.head.borrow().clone())
         }
-        fn files(&self, commit: &str) -> Result<Vec<RemoteFile>, String> {
-            Ok(self
-                .files_at(commit)
-                .into_iter()
-                .map(|(path, id)| RemoteFile { path, id })
-                .collect())
+        fn tree_of(&self, commit: &str) -> Result<String, String> {
+            let text = String::from_utf8(self.object(commit, Kind::Commit)).unwrap();
+            Ok(text.lines().next().unwrap()[5..].to_owned())
         }
-        fn download(&self, id: &str) -> Result<Vec<u8>, String> {
-            self.downloads.set(self.downloads.get() + 1);
-            Ok(self.object(id, Kind::Blob))
-        }
-        fn archive(&self, commit: &str) -> Result<Box<dyn Read + '_>, String> {
-            self.archives.set(self.archives.get() + 1);
-            let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-            let mut tar = tar::Builder::new(gz);
-            let top = format!("josh-backup-{}", &commit[..7]);
-            let skip = self.archive_skips.borrow().clone();
-            for (path, id) in self.files_at(commit) {
-                if skip.as_deref() == Some(path.as_str()) {
-                    continue;
-                }
-                let body = self.object(&id, Kind::Blob);
-                let mut header = tar::Header::new_gnu();
-                header.set_size(body.len() as u64);
-                header.set_mode(0o644);
-                header.set_cksum();
-                tar.append_data(&mut header, format!("{top}/{path}"), body.as_slice())
-                    .unwrap();
+        fn list(&self, tree: &str, recursive: bool) -> Result<Listing, String> {
+            self.lists.set(self.lists.get() + 1);
+            let mut out = Vec::new();
+            self.entries(tree, "", recursive, &mut out);
+            if let Some(hide) = self.hide.borrow().as_deref() {
+                out.retain(|e| !e.path.starts_with(hide));
             }
-            let bytes = tar.into_inner().unwrap().finish().unwrap();
-            Ok(Box::new(std::io::Cursor::new(bytes)))
+            Ok((out, false))
+        }
+        fn fetch(&self, body: Vec<u8>) -> Result<Vec<u8>, String> {
+            self.fetches.set(self.fetches.get() + 1);
+            let blobs: Vec<Vec<u8>> = gitpack::wanted_ids(&body)
+                .iter()
+                .map(|id| self.object(id, Kind::Blob))
+                .collect();
+            self.fetched.set(self.fetched.get() + blobs.len());
+            let objects: Vec<(Kind, &[u8])> =
+                blobs.iter().map(|b| (Kind::Blob, b.as_slice())).collect();
+            Ok(gitpack::fetch_response(&gitpack::pack(&objects)))
         }
         fn receive_pack(&self, body: Vec<u8>) -> Result<Vec<u8>, String> {
             self.pushes.set(self.pushes.get() + 1);
@@ -839,6 +921,7 @@ mod tests {
         name: &'static str,
         settings: GitHubSettings,
         index: FileIndex,
+        cache: TreeCache,
         heard: Vec<Progress>,
     }
 
@@ -850,6 +933,7 @@ mod tests {
                 name,
                 settings: GitHubSettings::default(),
                 index: FileIndex::default(),
+                cache: TreeCache::default(),
                 heard: Vec::new(),
             }
         }
@@ -863,6 +947,7 @@ mod tests {
                 self.name,
                 &mut self.settings,
                 &mut self.index,
+                &mut self.cache,
                 now,
                 &mut |p| heard.push(p),
             )
@@ -927,35 +1012,54 @@ mod tests {
             let out = self.git(&["rev-parse", "refs/heads/main"], None);
             Ok(String::from_utf8(out).unwrap().trim().to_owned())
         }
-        fn files(&self, commit: &str) -> Result<Vec<RemoteFile>, String> {
-            let out = self.git(&["ls-tree", "-r", "-z", commit], None);
-            Ok(out
+        fn tree_of(&self, commit: &str) -> Result<String, String> {
+            let out = self.git(&["rev-parse", &format!("{commit}^{{tree}}")], None);
+            Ok(String::from_utf8(out).unwrap().trim().to_owned())
+        }
+        fn list(&self, tree: &str, recursive: bool) -> Result<Listing, String> {
+            let mut args = vec!["ls-tree", "-l", "-z"];
+            if recursive {
+                args.extend(["-r", "-t"]);
+            }
+            args.push(tree);
+            let out = self.git(&args, None);
+            let entries = out
                 .split(|&b| b == 0)
                 .filter(|e| !e.is_empty())
                 .map(|e| {
                     let e = std::str::from_utf8(e).unwrap();
                     let (meta, path) = e.split_once('\t').unwrap();
-                    RemoteFile {
+                    let meta: Vec<&str> = meta.split_whitespace().collect();
+                    TreeEntry {
                         path: path.to_owned(),
-                        id: meta.rsplit(' ').next().unwrap().to_owned(),
+                        id: meta[2].to_owned(),
+                        is_tree: meta[1] == "tree",
+                        size: meta[3].parse().unwrap_or(0),
                     }
                 })
-                .collect())
+                .collect();
+            Ok((entries, false))
         }
-        fn download(&self, id: &str) -> Result<Vec<u8>, String> {
-            Ok(self.git(&["cat-file", "blob", id], None))
-        }
-        fn archive(&self, commit: &str) -> Result<Box<dyn Read + '_>, String> {
-            let tgz = self.git(
-                &[
-                    "archive",
-                    "--format=tar.gz",
-                    "--prefix=josh-sync-abc/",
-                    commit,
-                ],
-                None,
+        fn fetch(&self, body: Vec<u8>) -> Result<Vec<u8>, String> {
+            use std::process::{Command, Stdio};
+            let mut child = Command::new("git")
+                .args(["-c", "uploadpack.allowAnySHA1InWant=true"])
+                .args(["upload-pack", "--stateless-rpc"])
+                .arg(&self.0)
+                .env("GIT_PROTOCOL", "version=2")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(&body).unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert!(
+                out.status.success(),
+                "upload-pack: {}",
+                String::from_utf8_lossy(&out.stderr)
             );
-            Ok(Box::new(std::io::Cursor::new(tgz)))
+            Ok(out.stdout)
         }
         fn receive_pack(&self, body: Vec<u8>) -> Result<Vec<u8>, String> {
             let repo = self.0.to_string_lossy().into_owned();
@@ -1030,6 +1134,7 @@ mod tests {
                 path: path.into(),
                 id: id.into(),
                 is_tree: false,
+                size: 1,
             }
         }
         fn dir(path: &str, id: &str) -> TreeEntry {
@@ -1037,6 +1142,7 @@ mod tests {
                 path: path.into(),
                 id: id.into(),
                 is_tree: true,
+                size: 0,
             }
         }
         fn all(
@@ -1070,12 +1176,11 @@ mod tests {
                 out.truncate(limit);
                 Ok((out, cut))
             };
-            let mut files: Vec<(String, String)> = walk_tree(&list, "root")
-                .unwrap()
-                .into_iter()
-                .map(|f| (f.path, f.id))
-                .collect();
-            files.sort();
+            let cache = TreeCache {
+                entries: walk_tree(&list, "root", &TreeCache::default()).unwrap(),
+                ..TreeCache::default()
+            };
+            let files: Vec<(String, String)> = cache.files().into_iter().collect();
             let want = [("a/b/y", "2"), ("a/b/z", "4"), ("a/x", "1"), ("c", "3")];
             assert_eq!(
                 files,
@@ -1086,6 +1191,88 @@ mod tests {
                 assert_eq!(*asked.borrow(), 1, "one request when it fits");
             }
         }
+    }
+
+    #[test]
+    fn lists_only_folders_that_changed() {
+        // Before: "a/x", "a/b/y", "c". After: "a/b/y" changed and "d/z" is new.
+        let trees: HashMap<&str, Vec<TreeEntry>> = HashMap::from([
+            ("root1", vec![dir("a", "ta1"), file("c", "3")]),
+            ("ta1", vec![file("x", "1"), dir("b", "tb1")]),
+            ("tb1", vec![file("y", "2")]),
+            (
+                "root2",
+                vec![dir("a", "ta2"), file("c", "3"), dir("d", "td")],
+            ),
+            ("ta2", vec![file("x", "1"), dir("b", "tb2")]),
+            ("tb2", vec![file("y", "2b")]),
+            ("td", vec![file("z", "5")]),
+            ("e", vec![]),
+        ]);
+        fn file(path: &str, id: &str) -> TreeEntry {
+            TreeEntry {
+                path: path.into(),
+                id: id.into(),
+                is_tree: false,
+                size: 1,
+            }
+        }
+        fn dir(path: &str, id: &str) -> TreeEntry {
+            TreeEntry {
+                path: path.into(),
+                id: id.into(),
+                is_tree: true,
+                size: 0,
+            }
+        }
+        fn all(trees: &HashMap<&str, Vec<TreeEntry>>, t: &str, prefix: &str) -> Vec<TreeEntry> {
+            let mut out = Vec::new();
+            for e in &trees[t] {
+                let path = format!("{prefix}{}", e.path);
+                out.push(TreeEntry {
+                    path: path.clone(),
+                    ..e.clone()
+                });
+                if e.is_tree {
+                    out.extend(all(trees, &e.id, &format!("{path}/")));
+                }
+            }
+            out
+        }
+        let asked = RefCell::new(Vec::new());
+        let list = |t: &str, recursive: bool| {
+            asked.borrow_mut().push((t.to_owned(), recursive));
+            Ok(if recursive {
+                (all(&trees, t, ""), false)
+            } else {
+                (trees[t].clone(), false)
+            })
+        };
+        let mut cache = TreeCache::default();
+        cache.entries = walk_tree(&list, "root1", &cache).unwrap();
+        cache.tree = "root1".into();
+        assert_eq!(*asked.borrow(), vec![("root1".to_owned(), true)]);
+
+        asked.borrow_mut().clear();
+        cache.entries = walk_tree(&list, "root2", &cache).unwrap();
+        cache.tree = "root2".into();
+        let files: Vec<(String, String)> = cache.files().into_iter().collect();
+        let want = [("a/b/y", "2b"), ("a/x", "1"), ("c", "3"), ("d/z", "5")];
+        assert_eq!(files, want.map(|(p, i)| (p.to_owned(), i.to_owned())));
+        // The changed folders one level each; the new one whole.
+        let mut asked = asked.borrow().clone();
+        asked.sort();
+        let want = [
+            ("root2", false),
+            ("ta2", false),
+            ("tb2", false),
+            ("td", true),
+        ];
+        assert_eq!(asked, want.map(|(t, r)| (t.to_owned(), r)));
+
+        // Nothing changed: nothing listed.
+        let none = |_: &str, _: bool| -> Result<Listing, String> { panic!("listed") };
+        assert_eq!(walk_tree(&none, "root2", &cache).unwrap(), cache.entries);
     }
 
     #[test]
@@ -1223,7 +1410,7 @@ mod tests {
     }
 
     #[test]
-    fn a_big_pull_comes_as_one_archive() {
+    fn pulls_only_missing_files_in_parts() {
         let tmp = tempfile::tempdir().unwrap();
         let repo = FakeRepo::new();
         for i in 0..10 {
@@ -1232,28 +1419,66 @@ mod tests {
                 &format!("preset {i}"),
             );
         }
-        *repo.archive_skips.borrow_mut() = Some("Studio PC/Files/Presets/3.fxp".into());
         let mut mac = Machine::new(tmp.path(), "mac", "MacBook");
         let r = mac.sync(&repo, 1).unwrap();
         assert_eq!(r.pulled, 10);
-        assert_eq!((repo.archives.get(), repo.downloads.get()), (1, 1));
+        // 10 files, 4 a request.
+        assert_eq!((repo.fetches.get(), repo.fetched.get()), (3, 10));
         for i in 0..10 {
             let f = mac.dir.join(format!("Studio PC/Files/Presets/{i}.fxp"));
             assert_eq!(std::fs::read_to_string(f).unwrap(), format!("preset {i}"));
         }
+        let p = |done| Progress {
+            uploading: false,
+            done,
+            total: 10,
+        };
+        assert_eq!(mac.heard, vec![p(0), p(10)]);
+
+        // Nothing new: no listing and nothing fetched.
+        let lists = repo.lists.get();
+        let r = mac.sync(&repo, 2).unwrap();
+        assert_eq!(r.pulled, 0);
+        assert_eq!(repo.lists.get(), lists);
+        assert_eq!(repo.fetches.get(), 3);
+
+        // One change: that one file, and only its folders listed again.
+        repo.put("Studio PC/Files/Presets/3.fxp", "preset 3b");
+        let r = mac.sync(&repo, 3).unwrap();
+        assert_eq!(r.pulled, 1);
+        assert_eq!((repo.fetches.get(), repo.fetched.get()), (4, 11));
+        assert_eq!(repo.lists.get() - lists, 4);
         assert_eq!(
-            mac.heard.first(),
-            Some(&Progress {
-                uploading: false,
-                done: 0,
-                total: 10
-            })
+            std::fs::read_to_string(mac.dir.join("Studio PC/Files/Presets/3.fxp")).unwrap(),
+            "preset 3b"
         );
 
-        // A few changes come one by one.
-        repo.put("Studio PC/Files/Presets/3.fxp", "preset 3b");
-        mac.sync(&repo, 2).unwrap();
-        assert_eq!((repo.archives.get(), repo.downloads.get()), (1, 2));
+        // A file lost from the copy here comes back on its own.
+        std::fs::remove_file(mac.dir.join("Studio PC/Files/Presets/5.fxp")).unwrap();
+        assert_eq!(mac.sync(&repo, 4).unwrap().pulled, 1);
+        assert_eq!(repo.fetched.get(), 12);
+    }
+
+    #[test]
+    fn a_listing_cut_off_changes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = FakeRepo::new();
+        for i in 0..(REMOVE_AT_MOST + 5) {
+            repo.put(&format!("Studio PC/Files/{i}.txt"), &format!("{i}"));
+        }
+        let mut mac = Machine::new(tmp.path(), "mac", "MacBook");
+        backed_up(&mac.dir, "MacBook", "mac");
+        mac.sync(&repo, 1).unwrap();
+        // GitHub's answer loses the PC's folder without saying so.
+        *repo.hide.borrow_mut() = Some("Studio PC".into());
+        repo.put("MacBook/Files/x.txt", "x");
+        put(&mac.dir, "MacBook/Files/y.txt", "y");
+        let pushes = repo.pushes.get();
+        let e = mac.sync(&repo, 2).unwrap_err();
+        assert!(e.contains("incomplete"), "{e}");
+        assert!(mac.dir.join("Studio PC/Files/0.txt").is_file());
+        assert_eq!(repo.pushes.get(), pushes);
+        assert_eq!(repo.body("Studio PC/Files/0.txt").as_deref(), Some("0"));
     }
 
     #[test]

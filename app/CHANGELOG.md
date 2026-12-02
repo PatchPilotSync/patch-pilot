@@ -4,6 +4,12 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
+## 0.4.74 - 2026-12-02
+
+### Fixed
+
+- **Syncing through GitHub downloads only what changed.** A Mac or PC that was missing more than 50 files used to download your whole GitHub repo again (several gigabytes, mostly old backup lists), which is why the Mac kept showing thousands of files downloading. Patch Pilot now asks GitHub for exactly the files this machine doesn't have, looks only in folders that changed since the last sync, and does nothing at all when nothing changed. A GitHub answer that was cut off can no longer make Patch Pilot think files were removed and fetch them all again.
+
 ## 0.4.73 - 2026-12-02
 
 ### New
