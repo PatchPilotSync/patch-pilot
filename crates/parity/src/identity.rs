@@ -6,7 +6,7 @@
 //! to the one known `<vendor>/<name>` with the same name across both
 //! manifests, if there is exactly one.
 //!
-//! What templates require gets a second, looser pass (decision #137): a set
+//! What templates require gets a second, looser pass (decision #138): a set
 //! or rack names a plug-in as the DAW shows it ("Kick 2", "TR5 One",
 //! "Pro-C 3"), while the scan names it from the file's metadata ("Kick2",
 //! "One", "FabFilter Pro-C"). See [`loose_requirement_renames`].

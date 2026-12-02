@@ -4,11 +4,23 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
-## 0.4.68 - 2026-12-02
+## 0.4.69 - 2026-12-02
 
 ### Fixed
 
 - **Templates no longer say they're missing plug-ins you have.** Ableton names a plug-in the way Live shows it ("Kick 2", "TR5 One", "Pro-C 3", "Little Plate"), while the plug-in's own file can call it something a little different ("Kick2", "One", "FabFilter Pro-C", "LittlePlate"). Patch Pilot now also matches by the plug-in's file name and ignores spaces, dashes and `x64`, so only plug-ins that really aren't installed are listed.
+
+## 0.4.68 - 2026-12-02
+
+### Fixed
+
+- **No more yellow "name only" tags in All plug-ins.** Some plug-ins (for example Arturia's on Windows) ship a Pro Tools (AAX) copy with no version info inside, so that one copy could only be known by its file name, and it tagged the whole plug-in. A plug-in now counts as identified when any of its copies is, and the tag is gone from All plug-ins and Compare's rows. Hover a plug-in's name to see when it really is known by name only.
+
+## 0.4.67 - 2026-12-02
+
+### Fixed
+
+- **The Primary machine no longer lists "New here" things.** On the machine the Primary Rig is made from, files sync placed and things Patch Pilot started tracking after the Primary Rig was saved (Reaper extensions, scripts, presets) were listed as new, which they weren't. That line, its tray line and its notification are gone there. They still sit in the folded "New here" group in Compare, and Update Primary Rig at the top saves them. Other machines are unchanged.
 
 ## 0.4.66 - 2026-12-02
 

@@ -218,7 +218,6 @@ function DiffRow({
           </span>
         )}
         {r.needed_by_templates && <Badge tone="amber">template</Badge>}
-        {r.confidence === "low" && <Badge tone="amber">name only</Badge>}
         {r.missing_formats.map((f) => (
           <Badge key={f}>no {FORMAT_LABEL[f]}</Badge>
         ))}
@@ -922,7 +921,12 @@ function Diff({
             ignore={ignore}
             onError={onError}
           />
-          <SuggestionsNotice data={data} selected={selected} onSelect={onSelect} suggest={suggest} />
+          {/* On the Primary machine "new here" is mostly what sync placed or what Patch Pilot started tracking
+              since the version was saved: not news. It stays in the "New here" group below, and the header's
+              Update Primary Rig saves it. */}
+          {!machine.golden_source && (
+            <SuggestionsNotice data={data} selected={selected} onSelect={onSelect} suggest={suggest} />
+          )}
           <IgnoredNotice
             ignores={data.ignores}
             machine={machine.is_this_machine ? null : machine.id}
@@ -1525,9 +1529,6 @@ function SuggestionsNotice({
   const firstLabel = firstRows[0] ? (data.suggestion_units[firstRows[0].product_id]?.label ?? firstRows[0].name) : "";
   const what = n === 1 ? firstLabel : groupSummary(data.machine.suggestion_groups);
   const where = data.machine.is_this_machine ? "this machine" : data.machine.name;
-  const here = data.machine.is_this_machine ? "here" : `on ${data.machine.name}`;
-  const source = data.machine.golden_source;
-  const v = data.golden_version;
   const unitRow = (key: string, rs: ComparisonRow[]) => {
     const reapack = isReapack(rs[0].product_id);
     if (rs.length === 1 && !reapack) return null;
@@ -1564,9 +1565,7 @@ function SuggestionsNotice({
         <span className="shrink-0 font-mono text-[11px] text-dim">
           {r.state !== "extra"
             ? `${r.golden_version ?? "?"} → ${r.machine_version ?? "?"}`
-            : source
-              ? "new"
-              : "not in Primary Rig"}
+            : "not in Primary Rig"}
         </span>
       </button>
       <Button variant="quiet" disabled={suggest.busy} onClick={() => suggest.ignore([r])} className="h-6 px-2">
@@ -1580,15 +1579,7 @@ function SuggestionsNotice({
   return (
     <Notice
       icon="star"
-      text={
-        source ? (
-          <span title={`Added ${here} after Primary Rig v${v} was saved. Update Primary Rig saves it all as v${v + 1}.`}>
-            New {here}: {what}
-          </span>
-        ) : (
-          `Could go into the Primary Rig from ${where}: ${what}`
-        )
-      }
+      text={`Could go into the Primary Rig from ${where}: ${what}`}
       open={open}
       onToggle={() => setOpen(!open)}
       toggle={["Review", "Hide"]}
@@ -1603,16 +1594,6 @@ function SuggestionsNotice({
             className="h-6 shrink-0 px-2"
           >
             Add all
-          </Button>
-        )}
-        {source && (
-          <Button
-            disabled={suggest.busy}
-            title={`Saves Primary Rig v${v + 1} from ${data.machine.name}'s latest scan.`}
-            onClick={suggest.update}
-            className="h-6 shrink-0 px-2.5"
-          >
-            Update Primary Rig
           </Button>
         )}
       </div>

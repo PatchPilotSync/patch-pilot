@@ -591,15 +591,13 @@ function Updates({ alerts }: { alerts: UpdateAlert[] }) {
 function ProductLine({ p, vendor, update }: { p: ProductRow; vendor: string | null; update?: UpdateAlert }) {
   return (
     <li className="flex h-7 items-center gap-3 pl-20 pr-4 hover:bg-sel/60">
-      <span className="min-w-0 flex-1 truncate">
+      <span
+        className="min-w-0 flex-1 truncate"
+        title={p.confidence === "low" ? "Known by its file name only: no version info inside the plug-in" : undefined}
+      >
         {p.name}
         {vendor && <span className="ml-2 text-xs text-dim">{vendor}</span>}
       </span>
-      {p.confidence === "low" && (
-        <span title="Identified from the file name only">
-          <Badge tone="amber">name only</Badge>
-        </span>
-      )}
       {update && (
         <span title={`${update.latest} ${sourceLabel(update.source)}`}>
           <Badge>update</Badge>
