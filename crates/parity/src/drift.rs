@@ -240,6 +240,14 @@ impl Observed {
                 .collect(),
         }
     }
+
+    /// The Primary machine has no suggestions: what is new there is saved with
+    /// Update Primary Rig, and mostly it is what sync placed or what Patch
+    /// Pilot started tracking since the version was saved (decision #136).
+    pub fn without_suggestions(mut self) -> Self {
+        self.suggestions.clear();
+        self
+    }
 }
 
 fn gap_sentence(r: &ComparisonRow) -> String {

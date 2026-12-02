@@ -92,7 +92,8 @@ export function Tray() {
   // The Primary Rig's own machine has no Get Up To Speed: what differs there is the rig moving on.
   const primary = !!target?.machine.golden_source;
   // "Propose to Primary Rig", for what this machine has.
-  const suggesting = view?.machines.find((m) => m.is_this_machine && m.suggestions > 0) ?? null;
+  // Not on the Primary machine: what's new there is saved with Update Primary Rig, not news (decision #136).
+  const suggesting = view?.machines.find((m) => m.is_this_machine && !m.golden_source && m.suggestions > 0) ?? null;
 
   // Double-click on anything that isn't a control opens the main window,
   // on this machine when it needs work.
@@ -139,11 +140,7 @@ export function Tray() {
               <Line
                 icon="star"
                 onClick={() => openMainWindow(suggesting.id)}
-                text={
-                  suggesting.golden_source
-                    ? `New here: ${groupSummary(suggesting.suggestion_groups)}`
-                    : `For the Primary Rig: ${groupSummary(suggesting.suggestion_groups)}`
-                }
+                text={`For the Primary Rig: ${groupSummary(suggesting.suggestion_groups)}`}
               />
             )}
             {updateCount > 0 && (

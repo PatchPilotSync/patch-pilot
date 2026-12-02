@@ -4,6 +4,12 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
+## 0.4.67 - 2026-12-02
+
+### Fixed
+
+- **The Primary machine no longer lists "New here" things.** On the machine the Primary Rig is made from, files sync placed and things Patch Pilot started tracking after the Primary Rig was saved (Reaper extensions, scripts, presets) were listed as new, which they weren't. That line, its tray line and its notification are gone there. They still sit in the folded "New here" group in Compare, and Update Primary Rig at the top saves them. Other machines are unchanged.
+
 ## 0.4.66 - 2026-12-02
 
 ### Fixed
