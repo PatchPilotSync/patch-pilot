@@ -43,7 +43,7 @@ import {
   type VendorApp,
 } from "../api";
 import { IgnoreButton, IgnoredNotice, pathRules, productRules, useIgnores } from "../Ignore";
-import { bringSummary, isReaperScript, isTemplate, Needs } from "../bring";
+import { bringSummary, type BringSummary, isReaperScript, isTemplate, Needs } from "../bring";
 import { OtherFormatsNote, ProgressEdge, StepExtras, StepList, useQuickSteps, type Actions } from "./Setup";
 import { formatSize } from "./VaultTriage";
 import { TemplateLine, templateInfo } from "../Templates";
@@ -896,7 +896,7 @@ function Diff({
           )}
 
           {bring.message && (
-            <p className="px-2 py-1 text-xs text-ok">
+            <p className={`px-2 py-1 text-xs ${bring.message.ok ? "text-ok" : "text-warn"}`}>
               {bring.message.text}
               {bring.message.warn && <span className="text-warn"> {bring.message.warn}</span>}
             </p>
@@ -1859,7 +1859,7 @@ interface BringHere {
   label: (n: number) => string;
   hint: string;
   bring: (files: FileToBring[], tooLarge?: number) => void;
-  message: { text: string; warn: string | null } | null;
+  message: BringSummary | null;
   /** Every Reaper script (and package file) that can come, and how many can't (too large). */
   scripts: { files: FileToBring[]; tooLarge: number };
   /** The same for every template. */

@@ -65,6 +65,9 @@ pub struct BringResult {
     /// Paths left behind because a file they need is unavailable: they
     /// wouldn't work without it.
     pub held_back: Vec<String>,
+    /// Files asked for that aren't among the files to bring, each with why:
+    /// here already, not on the machine they'd come from, or ignored here.
+    pub skipped: Vec<bring::Skipped>,
 }
 
 /// What this machine could bring over from the Primary Rig, or from the
@@ -177,10 +180,21 @@ pub async fn bring_files(
         ..
     } = list(&this, from.as_deref())?;
     let source = source.ok_or("Nothing to bring over from: make a Primary Rig first.")?;
+    // Never quietly do nothing: a file asked for that isn't in the list is
+    // either gone since this machine's last scan (bring it) or named with
+    // the reason it can't come.
+    let (_, profile) = profiles(&open(&db_path()?)?, &this, from.as_deref())?;
+    let bring::Asked {
+        files: list,
+        keys,
+        skipped,
+        stale_scan,
+    } = bring::asked_for(&source, &profile, machine.as_ref(), list, &keys);
     let chosen = bring::with_needs(&list, &keys);
 
     let mut result = BringResult {
         companions: chosen.iter().filter(|f| !keys.contains(&f.key())).count(),
+        skipped,
         ..BringResult::default()
     };
     let mut fetched: BTreeMap<String, Vec<u8>> = BTreeMap::new();
@@ -289,7 +303,7 @@ pub async fn bring_files(
     // nothing was written because the files were already here (the last scan
     // was older than them). If a scan is already running, the folder watcher
     // picks them up.
-    if (result.written > 0 || result.same > 0) && scanning.start() {
+    if (result.written > 0 || result.same > 0 || stale_scan) && scanning.start() {
         let rescanned = tauri::async_runtime::spawn_blocking({
             let app = app.clone();
             move || crate::rig::rescan_quietly(&app)
