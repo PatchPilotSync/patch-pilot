@@ -589,7 +589,7 @@ function MachineItem({
 }
 
 /**
- * What the score lost to, in points off 100 (decision #133): one line naming
+ * What the score lost to, in points off 100 (decision #134): one line naming
  * the biggest reason, which opens to every reason on its own row, biggest first.
  */
 function ScoreWhy({
@@ -739,7 +739,7 @@ function Diff({
   const [vendor, setVendor] = useState("");
   const [format, setFormat] = useState<PluginFormat | "">("");
   const [filtering, setFiltering] = useState(false);
-  // Every group starts folded (decision #133): the counts say where to look.
+  // Every group starts folded (decision #134): the counts say where to look.
   const folders = useFolders("compare");
 
   const vendors = useMemo(() => [...new Set(c.rows.map((r) => r.vendor).filter(Boolean))].sort(), [c]);
