@@ -454,14 +454,14 @@ pub fn sync(
                     write_atomic(&target, body)?;
                     index.note(path, &target, id);
                     done += 1;
-                    if done % 100 == 0 || done == total {
-                        progress(Progress {
-                            uploading: false,
-                            done,
-                            total,
-                        });
-                    }
                 }
+                // After every part: a part of big files can be a few
+                // files, so counting by the hundred could sit at 0.
+                progress(Progress {
+                    uploading: false,
+                    done,
+                    total,
+                });
                 start = end;
             }
             report.pulled += total;
@@ -1433,7 +1433,7 @@ mod tests {
             done,
             total: 10,
         };
-        assert_eq!(mac.heard, vec![p(0), p(10)]);
+        assert_eq!(mac.heard, vec![p(0), p(4), p(8), p(10)]);
 
         // Nothing new: no listing and nothing fetched.
         let lists = repo.lists.get();

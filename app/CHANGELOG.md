@@ -4,6 +4,12 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
+## 0.4.75 - 2026-12-02
+
+### Fixed
+
+- **The GitHub download count moves.** "Downloading 0 of … changed files" now counts up after every batch. A batch of big files (old backup lists are about 17 MB each) used to leave it at 0 for minutes while it was working.
+
 ## 0.4.74 - 2026-12-02
 
 ### Fixed
