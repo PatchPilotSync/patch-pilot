@@ -218,7 +218,6 @@ function DiffRow({
           </span>
         )}
         {r.needed_by_templates && <Badge tone="amber">template</Badge>}
-        {r.confidence === "low" && <Badge tone="amber">name only</Badge>}
         {r.missing_formats.map((f) => (
           <Badge key={f}>no {FORMAT_LABEL[f]}</Badge>
         ))}

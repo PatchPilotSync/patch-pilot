@@ -37,7 +37,7 @@ fn groups_plugins_by_vendor_with_counts() {
 }
 
 #[test]
-fn newest_version_weakest_confidence_unknown_vendor_last() {
+fn newest_version_best_confidence_unknown_vendor_last() {
     let mut m = load("parity/plan/golden.json");
     let verb = m
         .items
@@ -45,6 +45,8 @@ fn newest_version_weakest_confidence_unknown_vendor_last() {
         .find(|i| i.format == Some(PluginFormat::Vst3) && i.version.as_deref() == Some("2.1.0"))
         .unwrap()
         .clone();
+    let verb_confidence = verb.confidence;
+    assert_ne!(verb_confidence, Confidence::Low);
     let mut old_vst2 = verb.clone();
     old_vst2.format = Some(PluginFormat::Vst2);
     old_vst2.version = Some("2.0".into());
@@ -68,7 +70,9 @@ fn newest_version_weakest_confidence_unknown_vendor_last() {
         [PluginFormat::Vst3, PluginFormat::Aax, PluginFormat::Vst2]
     );
     assert_eq!(row.version.as_deref(), Some("2.1.0"));
-    assert_eq!(row.confidence, Confidence::Low);
+    // The VST3 was read from metadata, so the name-only VST2 doesn't drag
+    // the product down (Arturia's Windows AAX shims have no version info).
+    assert_eq!(row.confidence, verb_confidence);
     let last = inv.vendors.last().unwrap();
     assert_eq!(last.vendor, "");
     assert_eq!(last.products[0].name, "Mystery");
