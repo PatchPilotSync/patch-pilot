@@ -4,7 +4,7 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
-## 0.4.69 - 2026-12-02
+## 0.4.70 - 2026-12-02
 
 ### Improved
 
@@ -14,6 +14,12 @@ becomes its release notes, which the app shows when it offers that update
 ### Fixed
 
 - **Versions in "Updated here" read old to new.** A plug-in you updated showed as "1.11.1 → 1.11.0", which looked like a downgrade. It now reads "1.11.0 → 1.11.1", and hovering the versions says which is installed and which is in the Primary Rig.
+
+## 0.4.69 - 2026-12-02
+
+### Fixed
+
+- **Templates no longer say they're missing plug-ins you have.** Ableton names a plug-in the way Live shows it ("Kick 2", "TR5 One", "Pro-C 3", "Little Plate"), while the plug-in's own file can call it something a little different ("Kick2", "One", "FabFilter Pro-C", "LittlePlate"). Patch Pilot now also matches by the plug-in's file name and ignores spaces, dashes and `x64`, so only plug-ins that really aren't installed are listed.
 
 ## 0.4.68 - 2026-12-02
 

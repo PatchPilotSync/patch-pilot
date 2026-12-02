@@ -13,7 +13,7 @@ interface Tip {
 }
 
 /**
- * Hover hints for the whole app (decision #138): anything with a `title`
+ * Hover hints for the whole app (decision #139): anything with a `title`
  * shows it in a small bubble in the app's own look, sooner than the webview's
  * tooltip and with room for a sentence or two. Mounted once per window; a
  * screen only ever writes `title="..."`.
