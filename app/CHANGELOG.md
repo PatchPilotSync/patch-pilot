@@ -4,6 +4,12 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
+## 0.4.64 - 2026-12-02
+
+### Improved
+
+- **A simpler Compare screen.** The score's reasons are now one line ("Why 78, not 100") that opens to a tidy list, one reason per row with the points it costs. The row of tabs that repeated the group counts is gone. Groups start folded and sit under two headings, "Needs a look" and "Fine as they are", with In parity as a group like the rest. The vendor and format menus are behind a small Filter button.
+
 ## 0.4.63 - 2026-12-02
 
 ### Improved
