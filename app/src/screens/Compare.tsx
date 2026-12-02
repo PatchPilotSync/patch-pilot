@@ -426,7 +426,7 @@ export function Compare({ view, focus, chosen, onChoose, onRescan, onError }: Pr
               text={
                 // The Primary Rig was saved from this one: nothing to compare it "with".
                 card?.golden_source
-                  ? `Checking what changed ${card.is_this_machine ? "here" : `on ${card.name}`} since Primary Rig v${view.golden_version} was saved…`
+                  ? `Checking what changed ${card.is_this_machine ? "here" : `on ${card.name}`} since the Primary Rig was saved…`
                   : "Comparing with the Primary Rig…"
               }
               compact
@@ -605,7 +605,7 @@ function ReasonList({
   return (
     <div className="flex flex-col gap-0.5 text-xs text-dim">
       <p className="text-[11px]" title="Each item weighs by kind; anything a template needs counts three times as much.">
-        {since === undefined ? `Why ${score}, not 100` : `Changed since v${since} was saved, so ${score}, not 100`}
+        {since === undefined ? `Why ${score}, not 100` : `Changed here since the Primary Rig was saved, so ${score}, not 100`}
       </p>
       <ul className="flex flex-wrap gap-x-3 gap-y-0.5">
         {big.map((r) => {
@@ -761,9 +761,12 @@ function Diff({
         </span>
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-sm font-semibold">{machine.name}</h1>
-          <p className="truncate text-xs text-dim">
+          <p
+            className="truncate text-xs text-dim"
+            title={machine.golden_source ? `Compared with Primary Rig v${data.golden_version}` : undefined}
+          >
             {machine.golden_source
-              ? `Primary machine · what changed ${here} since Primary Rig v${data.golden_version} was saved`
+              ? `Primary machine · what changed ${here} since the Primary Rig was saved`
               : `vs Primary Rig v${data.golden_version}`}{" "}
             · {machine.profile ? `${machine.profile.name} profile` : "whole rig"} · scanned {timeAgo(machine.scanned_at)}
             {refreshing && " · updating…"}
@@ -923,7 +926,7 @@ function Diff({
           <div className="flex flex-wrap items-center gap-0.5">
             {STATE_ORDER.filter((s) => s !== "in_parity" && counts.get(s)).map((s) => (
               <Pill key={s} active={states.has(s)} onClick={() => toggle(s)}>
-                {stateLabel(s, machine, data.golden_version)}{" "}
+                {stateLabel(s, machine)}{" "}
                 <span className="tabular-nums opacity-70">{counts.get(s)}</span>
               </Pill>
             ))}
@@ -971,14 +974,14 @@ function Diff({
 
         {shownStates.map((s) => {
           const all = rows.filter((r) => r.state === s);
-          // A folded section builds nothing: "Not in v3 yet" can hold ten thousand rows.
+          // A folded section builds nothing: "Not in Primary Rig yet" can hold ten thousand rows.
           const shown = filtered || folders.isOpen(s);
           const subs = shown ? subGroups(all) : null;
           const [glyph, tone] = STATE_TILE[s];
           return (
             <Folder
               key={s}
-              title={<span title={stateHint(s, machine, data.golden_version)}>{stateLabel(s, machine, data.golden_version)}</span>}
+              title={<span title={stateHint(s, machine, data.golden_version)}>{stateLabel(s, machine)}</span>}
               count={all.length}
               icon={<Tile name={glyph} tone={tone} />}
               className="pl-3 pr-4"
@@ -1368,22 +1371,24 @@ function versionPair(r: ComparisonRow): string {
 
 /**
  * The Primary Rig is a saved copy of the machine it was made from, so on that
- * machine "Not in Primary" reads as missing from itself: say "not in v<n> yet" instead.
+ * machine "Not in Primary" reads as missing from itself. Say what happened there
+ * in plain words instead; the version number stays in the hover hint.
  */
-function stateLabel(s: ParityState, m: MachineCard, version: number): string {
+function stateLabel(s: ParityState, m: MachineCard): string {
   if (!m.golden_source) return STATE_LABEL[s];
-  // Every difference on the Primary machine is a change since its version was saved.
+  // Every difference on the Primary machine is a change made there since its version was saved.
+  const here = m.is_this_machine ? "here" : `on ${m.name}`;
   switch (s) {
     case "extra":
-      return `Not in v${version} yet`;
+      return "Not in Primary Rig yet";
     case "missing":
-      return `Gone since v${version}`;
+      return `Removed ${here}`;
     case "modified":
-      return `Changed since v${version}`;
+      return `Edited ${here}`;
     case "newer_than_golden":
-      return `Updated since v${version}`;
+      return `Updated ${here}`;
     case "outdated":
-      return `Older than in v${version}`;
+      return `Older version ${here}`;
     default:
       return STATE_LABEL[s];
   }
@@ -1517,7 +1522,7 @@ function SuggestionsNotice({
           {r.state !== "extra"
             ? `${r.golden_version ?? "?"} → ${r.machine_version ?? "?"}`
             : source
-              ? `not in v${v}`
+              ? "not in Primary Rig yet"
               : "not in Primary Rig"}
         </span>
       </button>
@@ -1533,7 +1538,7 @@ function SuggestionsNotice({
     <Notice
       icon="star"
       text={
-        source ? `On ${where}, not in Primary Rig v${v} yet: ${what}` : `Could go into the Primary Rig from ${where}: ${what}`
+        source ? `On ${where}, not in the Primary Rig yet: ${what}` : `Could go into the Primary Rig from ${where}: ${what}`
       }
       open={open}
       onToggle={() => setOpen(!open)}
@@ -1702,7 +1707,7 @@ function Detail({
         </div>
       </div>
       <div className="flex flex-col items-start gap-1.5">
-        <StateChip state={row.state} label={stateLabel(row.state, machine, version)} />
+        <StateChip state={row.state} label={stateLabel(row.state, machine)} />
         <p className="text-xs leading-relaxed text-dim">{stateHint(row.state, machine, version)}</p>
       </div>
       <div className="flex flex-col gap-2">

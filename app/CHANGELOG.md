@@ -4,6 +4,12 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
+## 0.4.63 - 2026-12-02
+
+### Improved
+
+- **Plainer words in Compare on your Primary machine.** "Gone since v3", "Changed since v3", "Updated since v3" and "Not in v3 yet" now read "Removed here", "Edited here", "Updated here" and "Not in Primary Rig yet". Hover a group to see which Primary Rig version it's measured against.
+
 ## 0.4.62 - 2026-12-01
 
 ### New
