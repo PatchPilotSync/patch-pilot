@@ -14,6 +14,12 @@ becomes its release notes, which the app shows when it offers that update
 
 - **Fewer plug-ins under "Unknown vendor".** Older Valhalla plug-ins (ValhallaDelay, ValhallaShimmer) now go under Valhalla DSP, T-RackS 5 under IK Multimedia, VISION 4X under Excite Audio, MORPH and MORPH SC under Zynaptiq, and a DynOne3 AAX joins the DynOne3 you already have under Leapwing Audio. Plug-ins like Soundtower's PRO 3 PlugSE also get their vendor and version now. This takes effect on the scan after updating.
 
+## 0.4.69 - 2026-12-02
+
+### Fixed
+
+- **Templates no longer say they're missing plug-ins you have.** Ableton names a plug-in the way Live shows it ("Kick 2", "TR5 One", "Pro-C 3", "Little Plate"), while the plug-in's own file can call it something a little different ("Kick2", "One", "FabFilter Pro-C", "LittlePlate"). Patch Pilot now also matches by the plug-in's file name and ignores spaces, dashes and `x64`, so only plug-ins that really aren't installed are listed.
+
 ## 0.4.68 - 2026-12-02
 
 ### Fixed
