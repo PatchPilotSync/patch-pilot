@@ -207,6 +207,7 @@ pub async fn reaper_startup() -> Result<Option<StartupCheck>, String> {
     let os = patchpilot_core::Os::current().ok_or("unsupported OS")?;
     let db = db_path()?;
     let mut primary = None;
+    let mut whole = None;
     if let (Some(id), true) = (this_machine(&db)?, db.exists()) {
         let store = open(&db)?;
         let syncs = patchpilot_local::sync_prefs::load(&crate::sync::app_dir()?)
@@ -217,7 +218,12 @@ pub async fn reaper_startup() -> Result<Option<StartupCheck>, String> {
         {
             let profile = store.target_for(&id).map_err(err)?;
             primary = Some(patchpilot_parity::apply_profile(&golden.manifest, &profile));
+            whole = Some(golden.manifest);
         }
     }
-    Ok(Some(reaper_startup::check(&dir, os, primary.as_ref())))
+    let mut check = reaper_startup::check(&dir, os, primary.as_ref());
+    if let Some(whole) = &whole {
+        check.note_hidden(whole);
+    }
+    Ok(Some(check))
 }

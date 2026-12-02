@@ -360,6 +360,13 @@ export interface BringResult {
   requested: string[];
   /** Left behind because a file they need didn't arrive. */
   held_back: string[];
+  /** Asked for but not among the files to bring, each with why. */
+  skipped: SkippedFile[];
+}
+/** here: already on this machine; not_in_source: the machine they'd come from lacks it too; hidden: ignored on this machine. */
+export interface SkippedFile {
+  rel: string;
+  why: "here" | "not_in_source" | "hidden";
 }
 
 export const fileKey = (f: FileToBring) => `${f.root}/${f.rel}`;
@@ -510,7 +517,7 @@ export interface RestoreView {
 }
 
 /** Same fields as a bring-over's result. */
-export type RestoreReport = BringResult;
+export type RestoreReport = Omit<BringResult, "skipped">;
 
 export const backupView = () => invoke<BackupView>("backup_view");
 export const setBackupFolder = (service: string | null, folder: string | null) =>
@@ -1113,6 +1120,10 @@ export interface StartupCheck {
   /** The Primary Rig has one this machine's key map doesn't: it comes with the key map. */
   primary_unknown: boolean;
   missing_scripts: string[];
+  /** Those of them the Primary Rig has, so Bring over can fetch them. */
+  bringable_scripts: string[];
+  /** Those of them the Primary Rig has but this machine hides (Ignore). */
+  hidden_scripts: string[];
   /** The Primary Rig's `Scripts/__startup.lua` is missing here or differs. */
   startup_script_differs: boolean;
   /** There is a Primary Rig to bring files from (and this isn't it). */

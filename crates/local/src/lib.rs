@@ -330,6 +330,31 @@ fn detect_vendor_apps(os: Os, dirs: &SystemDirs) -> Vec<patchpilot_scanner::Vend
     }
 }
 
+/// The file at `rel` (`/`-separated) below `dir`, if there is one. Names
+/// match without case, as they do on NTFS and a standard Mac volume, so a
+/// path spelled by another machine (a synced key map's script paths) also
+/// finds its file on a case-sensitive volume.
+pub fn find_file(dir: &Path, rel: &str) -> Option<PathBuf> {
+    let exact = rel.split('/').fold(dir.to_owned(), |p, part| p.join(part));
+    if exact.is_file() {
+        return Some(exact);
+    }
+    let mut at = dir.to_owned();
+    for part in rel.split('/').filter(|p| !p.is_empty()) {
+        let next = at.join(part);
+        at = if next.exists() {
+            next
+        } else {
+            std::fs::read_dir(&at)
+                .ok()?
+                .flatten()
+                .find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(part))?
+                .path()
+        };
+    }
+    at.is_file().then_some(at)
+}
+
 /// This machine's standard Reaper resource folder, if Reaper is set up here.
 pub fn standard_reaper_dir() -> Option<PathBuf> {
     let os = Os::current()?;
