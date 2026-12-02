@@ -4,7 +4,9 @@ import { BigFiles } from "../BigFiles";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   FORMAT_LABEL,
+  knownVendors,
   openVendorApp,
+  setPluginVendor,
   sourceLabel,
   updates,
   vendorApps,
@@ -25,6 +27,7 @@ import {
   Badge,
   Button,
   Chevron,
+  ContextMenu,
   Folder,
   FolderControls,
   Glyph,
@@ -127,6 +130,12 @@ export function Rig({
   // Short, and what people look for, so open until closed.
   const drives = useFolders("rig.drives", () => true);
   const [warningsOpen, setWarningsOpen] = useState(false);
+  // "Set vendor" (decision #139): the row being edited, by group and product.
+  const [editing, setEditing] = useState<string | null>(null);
+  const [catalogVendors, setCatalogVendors] = useState<string[]>([]);
+  useEffect(() => {
+    knownVendors().then(setCatalogVendors, () => {});
+  }, []);
   const filtering = query.trim() !== "";
   const status = useSyncStatus(onError);
   const advanced = extra.isOpen("advanced");
@@ -150,6 +159,13 @@ export function Rig({
 
   const presetBytes = inv.presets.reduce((n, p) => n + (p.size ?? 0), 0);
   const vendorCount = inv.vendors.filter((v) => v.vendor).length;
+  const vendorNames = [...new Set([...inv.vendors.map((v) => v.vendor).filter(Boolean), ...catalogVendors])].sort(
+    (a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }),
+  );
+  const saveVendor = (p: ProductRow, vendor: string) => {
+    setEditing(null);
+    setPluginVendor(p.id, p.name, vendor).catch((e) => onError(String(e)));
+  };
   const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 
   return (
@@ -310,14 +326,27 @@ export function Rig({
                 }
               >
                 <ul className="pb-1">
-                  {g.rows.map(({ vendor, p }) => (
-                    <ProductLine
-                      key={`${g.title}/${p.id}`}
-                      p={p}
-                      vendor={grouping === "format" ? vendor : null}
-                      update={alertById.get(p.id)}
-                    />
-                  ))}
+                  {g.rows.map(({ vendor, p }) =>
+                    editing === `${g.title}/${p.id}` ? (
+                      <VendorEditor
+                        key={`${g.title}/${p.id}`}
+                        p={p}
+                        vendor={vendor}
+                        names={vendorNames}
+                        onSave={(v) => saveVendor(p, v)}
+                        onCancel={() => setEditing(null)}
+                      />
+                    ) : (
+                      <ProductLine
+                        key={`${g.title}/${p.id}`}
+                        p={p}
+                        vendor={grouping === "format" ? vendor : null}
+                        update={alertById.get(p.id)}
+                        onSetVendor={() => setEditing(`${g.title}/${p.id}`)}
+                        onResetVendor={() => saveVendor(p, "")}
+                      />
+                    ),
+                  )}
                 </ul>
               </Folder>
             );
@@ -588,13 +617,50 @@ function Updates({ alerts }: { alerts: UpdateAlert[] }) {
   );
 }
 
-function ProductLine({ p, vendor, update }: { p: ProductRow; vendor: string | null; update?: UpdateAlert }) {
+function ProductLine({
+  p,
+  vendor,
+  update,
+  onSetVendor,
+  onResetVendor,
+}: {
+  p: ProductRow;
+  vendor: string | null;
+  update?: UpdateAlert;
+  onSetVendor: () => void;
+  onResetVendor: () => void;
+}) {
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   return (
-    <li className="flex h-7 items-center gap-3 pl-20 pr-4 hover:bg-sel/60">
+    <li
+      className="group flex h-7 items-center gap-3 pl-20 pr-4 hover:bg-sel/60"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setMenu({ x: e.clientX, y: e.clientY });
+      }}
+    >
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          onClose={() => setMenu(null)}
+          items={[
+            { label: "Set vendor…", onSelect: onSetVendor },
+            ...(p.vendor_set ? [{ label: "Use the detected vendor", onSelect: onResetVendor }] : []),
+          ]}
+        />
+      )}
       <span className="min-w-0 flex-1 truncate">
         {p.name}
         {vendor && <span className="ml-2 text-xs text-dim">{vendor}</span>}
       </span>
+      <Button
+        variant="quiet"
+        className="h-6 px-2 opacity-0 group-hover:opacity-100 focus:opacity-100"
+        onClick={onSetVendor}
+      >
+        Set vendor
+      </Button>
       {p.confidence === "low" && (
         <span title="Identified from the file name only">
           <Badge tone="amber">name only</Badge>
@@ -607,6 +673,64 @@ function ProductLine({ p, vendor, update }: { p: ProductRow; vendor: string | nu
       )}
       <span className="text-xs text-dim">{p.formats.map((f: PluginFormat) => FORMAT_LABEL[f]).join(" · ")}</span>
       <span className="w-16 text-right font-mono text-[11px] text-dim">{p.version ?? "?"}</span>
+    </li>
+  );
+}
+
+/**
+ * "Set vendor" on one plug-in (decision #139): type or pick a vendor, Enter
+ * saves it for every linked machine, Escape leaves it as it was.
+ */
+function VendorEditor({
+  p,
+  vendor,
+  names,
+  onSave,
+  onCancel,
+}: {
+  p: ProductRow;
+  vendor: string;
+  names: string[];
+  onSave: (vendor: string) => void;
+  onCancel: () => void;
+}) {
+  const [value, setValue] = useState(vendor);
+  const listId = `vendors-${p.id}`;
+  const save = () => {
+    const v = value.trim();
+    if (v && v !== vendor) onSave(v);
+    else onCancel();
+  };
+  return (
+    <li className="flex h-8 items-center gap-2 bg-sel/60 pl-20 pr-4">
+      <span className="min-w-0 shrink truncate">{p.name}</span>
+      <span className="shrink-0 text-xs text-dim">by</span>
+      <input
+        autoFocus
+        onFocus={(e) => e.target.select()}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") save();
+          if (e.key === "Escape") onCancel();
+        }}
+        list={listId}
+        placeholder="Vendor"
+        aria-label={`Vendor of ${p.name}`}
+        className={`h-6 w-52 ${inputClass}`}
+      />
+      <datalist id={listId}>
+        {names.map((n) => (
+          <option key={n} value={n} />
+        ))}
+      </datalist>
+      <span className="flex-1" />
+      <Button variant="link" className="h-6 px-2" onClick={save} disabled={!value.trim()}>
+        Save
+      </Button>
+      <Button variant="quiet" className="h-6 px-2" onClick={onCancel}>
+        Cancel
+      </Button>
     </li>
   );
 }

@@ -57,6 +57,8 @@ pub struct ProductRow {
     pub version: Option<String>,
     /// The weakest identity confidence among its items.
     pub confidence: Confidence,
+    /// The user set its vendor (decision #139), on this machine or another.
+    pub vendor_set: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -66,7 +68,26 @@ pub struct AppRow {
     pub version: Option<String>,
 }
 
+/// [`inventory_of`] with the vendors the user set (decision #139).
 pub fn inventory(m: &Manifest) -> Inventory {
+    let fixes = patchpilot_catalog::vendor_fixes();
+    if fixes.is_empty() {
+        return inventory_of(m);
+    }
+    let catalog = patchpilot_catalog::current();
+    let mut fixed = m.clone();
+    catalog.apply_vendor_fixes(&mut fixed, &fixes);
+    let mut inv = inventory_of(&fixed);
+    let set = catalog.fixed_ids(&fixes);
+    for row in inv.vendors.iter_mut().flat_map(|v| &mut v.products) {
+        row.vendor_set = set.contains(&row.id);
+    }
+    inv
+}
+
+/// A machine's plug-ins by vendor and format, its apps, templates and
+/// preset folders, as the manifest has them.
+pub fn inventory_of(m: &Manifest) -> Inventory {
     let mut formats: BTreeMap<u8, FormatCount> = BTreeMap::new();
     // vendor (lowercased for grouping) -> product id -> row
     let mut vendors: BTreeMap<(bool, String), (String, BTreeMap<String, ProductRow>)> =
@@ -115,6 +136,7 @@ pub fn inventory(m: &Manifest) -> Inventory {
                     formats: Vec::new(),
                     version: None,
                     confidence: item.confidence,
+                    vendor_set: false,
                 });
                 if !row.formats.contains(&format) {
                     row.formats.push(format);

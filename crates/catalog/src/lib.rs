@@ -28,6 +28,10 @@ const UNKNOWN: &str = "unknown";
 /// A vendor name glued to a product name ("ValhallaVintageVerb") is only
 /// stripped for vendor keys at least this long, so "NI" never eats "Nice".
 const MIN_GLUED_PREFIX: usize = 6;
+/// A vendor glued to the front of an unknown-vendor name ("ValhallaShimmer")
+/// only names the vendor for keys at least this long: long enough that the
+/// name can't be a word of its own ("Output" + "Meter").
+const MIN_GLUED_VENDOR: usize = 8;
 
 /// The catalog file, as written in `data/catalog.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,9 +176,12 @@ impl Catalog {
             for name in names {
                 let key = compact(&catalog.strip_vendor(v, &slug(name)).0);
                 catalog.product_by_key.entry((v, key.clone())).or_insert(i);
-                let by_name = catalog.product_by_name.entry(key).or_default();
-                if !by_name.contains(&i) {
-                    by_name.push(i);
+                // By the name as branded too ("ValhallaDelay", not just "Delay").
+                for key in [key, compact(&slug(name))] {
+                    let by_name = catalog.product_by_name.entry(key).or_default();
+                    if !by_name.contains(&i) {
+                        by_name.push(i);
+                    }
                 }
             }
         }
@@ -266,16 +273,23 @@ impl Catalog {
         }
     }
 
-    /// A vendor named at the start of an unknown-vendor product name, as whole words.
+    /// A vendor named at the start of an unknown-vendor product name, as
+    /// whole words ("FabFilter Pro-Q 4") or, for long vendor names, glued on
+    /// ("ValhallaShimmer").
     fn vendor_from_name(&self, name_slug: &str) -> Option<usize> {
+        let glued = compact(name_slug);
         self.vendor_slugs
             .iter()
             .enumerate()
             .flat_map(|(i, slugs)| slugs.iter().map(move |s| (i, s)))
             .filter(|(_, s)| {
-                name_slug
+                let words = name_slug
                     .strip_prefix(s.as_str())
-                    .is_some_and(|rest| rest.len() > 1 && rest.starts_with('-'))
+                    .is_some_and(|rest| rest.len() > 1 && rest.starts_with('-'));
+                let key = compact(s);
+                words
+                    || (key.len() >= MIN_GLUED_VENDOR
+                        && glued.strip_prefix(&key).is_some_and(|rest| rest.len() >= 3))
             })
             .max_by_key(|(_, s)| s.len())
             .map(|(i, _)| i)
@@ -308,19 +322,18 @@ impl Catalog {
     /// catalog's, and use its vendor and product names. Returns how many
     /// distinct IDs changed. Products that end up with the same ID merge.
     pub fn canonicalize(&self, m: &mut Manifest) -> usize {
-        let plugin_ids: Vec<ProductId> = m
+        let mut plugin_ids: Vec<ProductId> = m
             .items
             .iter()
             .filter(|i| i.kind == ItemKind::Plugin)
             .filter_map(|i| i.product_id.clone())
             .chain(m.items.iter().flat_map(|i| i.requires.iter().cloned()))
             .collect();
+        plugin_ids.sort();
+        plugin_ids.dedup();
         let folders = self.folder_vendors(m);
         let mut resolved: BTreeMap<ProductId, Resolved> = BTreeMap::new();
-        for id in plugin_ids {
-            if resolved.contains_key(&id) {
-                continue;
-            }
+        for id in plugin_ids.iter().cloned() {
             let r = match folders.get(&id) {
                 Some(&v) => self.resolve(&ProductId(id.0.replacen(
                     UNKNOWN,
@@ -333,6 +346,7 @@ impl Catalog {
                 resolved.insert(id, r);
             }
         }
+        self.align_unknown(m, &plugin_ids, &mut resolved);
         let changed = resolved.iter().filter(|(old, r)| **old != r.id).count();
 
         for item in &mut m.items {
@@ -370,6 +384,56 @@ impl Catalog {
         changed
     }
 
+    /// An `unknown/` plug-in the catalog can't place takes the one vendor
+    /// this manifest knows for the same name: an AAX without a vendor next to
+    /// the VST3 that names it is one plug-in, not two.
+    fn align_unknown(
+        &self,
+        m: &Manifest,
+        plugin_ids: &[ProductId],
+        resolved: &mut BTreeMap<ProductId, Resolved>,
+    ) {
+        let vendor_of =
+            |id: &ProductId| m.product(id).map_or_else(String::new, |p| p.vendor.clone());
+        // name slug -> the known IDs (after the catalog) with that name
+        let mut known: BTreeMap<String, Vec<(ProductId, String)>> = BTreeMap::new();
+        for id in plugin_ids {
+            let (new, vendor) = match resolved.get(id) {
+                Some(r) => (r.id.clone(), r.vendor.clone()),
+                None => (id.clone(), vendor_of(id)),
+            };
+            let Some((v, name)) = new.0.split_once('/') else {
+                continue;
+            };
+            if v == UNKNOWN {
+                continue;
+            }
+            let ids = known.entry(name.to_owned()).or_default();
+            if !ids.iter().any(|(k, _)| *k == new) {
+                ids.push((new.clone(), vendor));
+            }
+        }
+        for id in plugin_ids {
+            if resolved.contains_key(id) {
+                continue;
+            }
+            let Some(name) = id.0.strip_prefix(UNKNOWN).and_then(|n| n.strip_prefix('/')) else {
+                continue;
+            };
+            if let Some([(only, vendor)]) = known.get(name).map(Vec::as_slice) {
+                resolved.insert(
+                    id.clone(),
+                    Resolved {
+                        id: only.clone(),
+                        vendor: vendor.clone(),
+                        product: None,
+                        stripped_name: false,
+                    },
+                );
+            }
+        }
+    }
+
     /// Vendors of `unknown/` plug-ins installed in a folder named after a
     /// known vendor (`VST3/MeldaProduction/Dynamics/MCompressor.vst3`).
     fn folder_vendors(&self, m: &Manifest) -> BTreeMap<ProductId, usize> {
@@ -392,6 +456,94 @@ impl Catalog {
             }
         }
         out
+    }
+
+    /// Where a plug-in listed as `id` goes when the user says its vendor is
+    /// `vendor` (decision #139): the new product ID and the vendor's display
+    /// name. A vendor the catalog knows takes its ID and name, and its
+    /// products their catalog IDs.
+    pub fn vendor_fixed(&self, id: &ProductId, vendor: &str) -> Option<(ProductId, String)> {
+        let vendor = vendor.trim();
+        let (_, name) = id.0.split_once('/')?;
+        if vendor.is_empty() || name.is_empty() {
+            return None;
+        }
+        if let Some(v) = self.vendor_named(vendor) {
+            let placed = ProductId(format!("{}/{name}", v.id));
+            return Some(match self.resolve(&placed) {
+                Some(r) => (r.id, r.vendor),
+                None => (placed, v.name.clone()),
+            });
+        }
+        let slug = vendor_slug(vendor);
+        if slug.is_empty() {
+            return None;
+        }
+        Some((ProductId(format!("{slug}/{name}")), vendor.to_owned()))
+    }
+
+    /// Give plug-ins the vendors the user set (`product ID -> vendor`), after
+    /// [`Catalog::canonicalize`]. Returns how many distinct IDs changed.
+    /// Products that end up with the same ID merge.
+    pub fn apply_vendor_fixes(&self, m: &mut Manifest, fixes: &BTreeMap<String, String>) -> usize {
+        if fixes.is_empty() {
+            return 0;
+        }
+        let mut renames: BTreeMap<ProductId, (ProductId, String)> = BTreeMap::new();
+        let ids = m
+            .items
+            .iter()
+            .filter(|i| i.kind == ItemKind::Plugin)
+            .filter_map(|i| i.product_id.as_ref())
+            .chain(m.items.iter().flat_map(|i| &i.requires));
+        for id in ids {
+            if renames.contains_key(id) {
+                continue;
+            }
+            if let Some(fixed) = fixes.get(&id.0).and_then(|v| self.vendor_fixed(id, v)) {
+                renames.insert(id.clone(), fixed);
+            }
+        }
+        if renames.is_empty() {
+            return 0;
+        }
+        for item in &mut m.items {
+            if let Some((new, _)) = item.product_id.as_ref().and_then(|id| renames.get(id)) {
+                item.product_id = Some(new.clone());
+            }
+            if item.requires.iter().any(|id| renames.contains_key(id)) {
+                for id in &mut item.requires {
+                    if let Some((new, _)) = renames.get(id) {
+                        *id = new.clone();
+                    }
+                }
+                item.requires.sort();
+                item.requires.dedup();
+            }
+        }
+        let products = std::mem::take(&mut m.products);
+        for mut p in products {
+            if let Some((new, vendor)) = renames.get(&p.canonical_id) {
+                p.canonical_id = new.clone();
+                p.vendor = vendor.clone();
+            }
+            if m.product(&p.canonical_id).is_none() {
+                m.products.push(p);
+            }
+        }
+        renames.iter().filter(|(old, (new, _))| *old != new).count()
+    }
+
+    /// The product IDs plug-ins end up with under these user-set vendors.
+    pub fn fixed_ids(
+        &self,
+        fixes: &BTreeMap<String, String>,
+    ) -> std::collections::BTreeSet<String> {
+        fixes
+            .iter()
+            .filter_map(|(id, v)| self.vendor_fixed(&ProductId(id.clone()), v))
+            .map(|(id, _)| id.0)
+            .collect()
     }
 
     /// The vendor with this name or alias, if the catalog knows it.
@@ -501,6 +653,33 @@ pub fn install(catalog: Catalog) -> bool {
     } else {
         false
     }
+}
+
+fn fixes_cell() -> &'static RwLock<Arc<BTreeMap<String, String>>> {
+    static FIXES: OnceLock<RwLock<Arc<BTreeMap<String, String>>>> = OnceLock::new();
+    FIXES.get_or_init(Default::default)
+}
+
+/// The vendors the user set for plug-ins (decision #139), `product ID ->
+/// vendor`, as last passed to [`set_vendor_fixes`].
+pub fn vendor_fixes() -> Arc<BTreeMap<String, String>> {
+    fixes_cell()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// Use these user-set vendors from now on (the app passes the store's after
+/// opening it and after every change or import).
+pub fn set_vendor_fixes(fixes: BTreeMap<String, String>) {
+    *fixes_cell().write().unwrap_or_else(|e| e.into_inner()) = Arc::new(fixes);
+}
+
+/// [`Catalog::canonicalize`], then the user's vendors: what every manifest
+/// goes through before it is shown or compared.
+pub fn canonicalize_for_user(m: &mut Manifest) -> usize {
+    let catalog = current();
+    catalog.canonicalize(m) + catalog.apply_vendor_fixes(m, &vendor_fixes())
 }
 
 #[cfg(test)]
@@ -762,5 +941,166 @@ mod tests {
         );
         assert!(c.vendor_named("Nobody Audio").is_none());
         assert!(c.vendor_named("").is_none());
+    }
+
+    /// A manifest of plug-ins: (product ID, vendor, name, format).
+    fn plugins(list: &[(&str, &str, &str, patchpilot_core::PluginFormat)]) -> Manifest {
+        use patchpilot_core::{Arch, Item, MachineInfo, Os, PathMap, Product};
+        let mut m = Manifest::new(
+            MachineInfo {
+                id: "m".into(),
+                name: "m".into(),
+                os: Os::Windows,
+                arch: Arch::X86_64,
+                os_version: None,
+                path_map: PathMap::new(Os::Windows),
+                disks: Vec::new(),
+            },
+            0,
+        );
+        for (pid, vendor, name, format) in list {
+            if m.product(&id(pid)).is_none() {
+                m.products.push(Product {
+                    canonical_id: id(pid),
+                    vendor: vendor.to_string(),
+                    name: name.to_string(),
+                });
+            }
+            let mut item = Item::plugin(*format, Os::Windows, PortablePath::logical("X", *name));
+            item.product_id = Some(id(pid));
+            m.items.push(item);
+        }
+        m
+    }
+
+    fn listed(m: &Manifest) -> Vec<(&str, &str)> {
+        let mut out: Vec<(&str, &str)> = m
+            .products
+            .iter()
+            .map(|p| (p.canonical_id.0.as_str(), p.vendor.as_str()))
+            .collect();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn a_long_vendor_name_glued_on_names_the_vendor() {
+        // Joshua's PC: old ValhallaDelay and ValhallaShimmer files without a company.
+        assert_eq!(
+            resolve("unknown/valhalladelay").as_deref(),
+            Some("valhalla-dsp/valhalladelay")
+        );
+        assert_eq!(
+            resolve("unknown/valhallashimmer").as_deref(),
+            Some("valhalla-dsp/valhallashimmer")
+        );
+        assert_eq!(
+            resolve("unknown/valhallanewthing").as_deref(),
+            Some("valhalla-dsp/valhallanewthing")
+        );
+        // Short vendor names never claim a glued name ("Output" + "Meter").
+        assert_eq!(resolve("unknown/outputmeter"), None);
+    }
+
+    #[test]
+    fn plug_ins_without_a_vendor_the_catalog_knows() {
+        for (unknown, placed) in [
+            ("unknown/t-racks-5", "ik-multimedia/t-racks-5"),
+            ("unknown/dynone3", "leapwing-audio/dynone3"),
+            ("unknown/morph", "zynaptiq/morph"),
+            ("unknown/morph-sc", "zynaptiq/morph-sc"),
+            ("unknown/vision-4x", "excite-audio/vision-4x"),
+        ] {
+            assert_eq!(resolve(unknown).as_deref(), Some(placed), "{unknown}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_format_joins_the_one_that_names_its_vendor() {
+        use patchpilot_core::PluginFormat::{Aax, Vst3};
+        let mut m = plugins(&[
+            ("acme-audio/acme-gate", "Acme Audio", "Acme Gate", Vst3),
+            ("unknown/acme-gate", "", "Acme Gate", Aax),
+            // Two vendors with that name: no guessing.
+            ("one-co/twin", "One Co", "Twin", Vst3),
+            ("two-co/twin", "Two Co", "Twin", Vst3),
+            ("unknown/twin", "", "Twin", Aax),
+        ]);
+        Catalog::bundled().canonicalize(&mut m);
+        assert_eq!(
+            listed(&m),
+            [
+                ("acme-audio/acme-gate", "Acme Audio"),
+                ("one-co/twin", "One Co"),
+                ("two-co/twin", "Two Co"),
+                ("unknown/twin", ""),
+            ]
+        );
+        assert!(m.items[1].product_id == Some(id("acme-audio/acme-gate")));
+    }
+
+    #[test]
+    fn user_set_vendors() {
+        use patchpilot_core::PluginFormat::{Vst2, Vst3};
+        let c = Catalog::bundled();
+        let mut m = plugins(&[
+            ("unknown/rev2mmeditor", "", "REV2MMEditor", Vst2),
+            ("unknown/acme-thing", "", "Acme Thing", Vst3),
+            (
+                "pace-anti-piracy/wrapped",
+                "PACE Anti-Piracy",
+                "Wrapped",
+                Vst3,
+            ),
+            ("other/kept", "Other", "Kept", Vst3),
+        ]);
+        m.items[3].requires = vec![id("unknown/rev2mmeditor")];
+        let fixes = BTreeMap::from([
+            ("unknown/rev2mmeditor".to_owned(), "Sequential".to_owned()),
+            // A vendor the catalog knows, by any of its names.
+            ("unknown/acme-thing".to_owned(), "valhalla".to_owned()),
+            (
+                "pace-anti-piracy/wrapped".to_owned(),
+                "  Zynaptiq ".to_owned(),
+            ),
+            ("not/here".to_owned(), "Nobody".to_owned()),
+        ]);
+        assert_eq!(c.apply_vendor_fixes(&mut m, &fixes), 3);
+        assert_eq!(
+            listed(&m),
+            [
+                ("other/kept", "Other"),
+                ("sequential/rev2mmeditor", "Sequential"),
+                ("valhalla-dsp/acme-thing", "Valhalla DSP"),
+                ("zynaptiq/wrapped", "Zynaptiq"),
+            ]
+        );
+        assert_eq!(m.items[3].requires, [id("sequential/rev2mmeditor")]);
+        assert_eq!(
+            c.fixed_ids(&fixes).into_iter().collect::<Vec<_>>(),
+            [
+                "nobody/here",
+                "sequential/rev2mmeditor",
+                "valhalla-dsp/acme-thing",
+                "zynaptiq/wrapped"
+            ]
+        );
+        // A fix that lands on a plug-in already listed merges with it.
+        let mut m = plugins(&[
+            (
+                "valhalla-dsp/valhalladelay",
+                "Valhalla DSP",
+                "ValhallaDelay",
+                Vst3,
+            ),
+            ("unknown/valhalla-delay-old", "", "ValhallaDelay", Vst2),
+        ]);
+        let fixes = BTreeMap::from([(
+            "unknown/valhalla-delay-old".to_owned(),
+            "Valhalla DSP".to_owned(),
+        )]);
+        c.apply_vendor_fixes(&mut m, &fixes);
+        assert_eq!(m.products.len(), 2, "different names stay apart");
+        assert_eq!(c.apply_vendor_fixes(&mut m, &BTreeMap::new()), 0);
     }
 }

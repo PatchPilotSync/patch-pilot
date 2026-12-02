@@ -91,12 +91,14 @@ fn read_meta(path: &Path, format: PluginFormat, locate_pe: Option<BinaryLocator>
     };
     if let Some(pe_path) = pe_path {
         match read_pe_version(&pe_path) {
+            // A copy-protection wrapper's resource names the wrapper, not the plug-in.
+            Ok(pe) if pe.is_wrapper() => meta.arch = pe.arch,
             Ok(pe) => {
                 // FileDescription is often the friendlier name in VST2 DLLs.
                 if let Some(n) = pe.product_name.as_ref().or(pe.file_description.as_ref()) {
                     meta.raw_name = n.clone();
                 }
-                meta.vendor = pe.company_name.clone();
+                meta.vendor = pe.vendor();
                 meta.version = pe.version().map(str::to_owned);
                 meta.arch = pe.arch;
                 meta.source = MetaSource::PeResource;

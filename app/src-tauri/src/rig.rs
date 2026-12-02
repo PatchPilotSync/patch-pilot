@@ -99,6 +99,40 @@ pub async fn overview(app: AppHandle) -> Result<Overview, String> {
     load_overview(&store, this.as_deref())
 }
 
+/// "Set vendor" on a plug-in in All plug-ins (decision #139): file the
+/// plug-in listed as `id` (named `name`) under `vendor` on every linked
+/// machine, or with an empty `vendor` put back the one Patch Pilot detected.
+#[tauri::command]
+pub async fn set_plugin_vendor(
+    app: AppHandle,
+    id: String,
+    name: String,
+    vendor: String,
+) -> Result<Overview, String> {
+    let db = db_path()?;
+    let mut store = open(&db)?;
+    let now = patchpilot_local::now();
+    if patchpilot_local::vendors::set_vendor(&mut store, &id, &name, &vendor, now)? {
+        crate::compare::changed_here(&app, &store);
+    }
+    let this = patchpilot_store::read_machine_id(patchpilot_local::app_dir(&db))
+        .map_err(|e| e.to_string())?;
+    load_overview(&store, this.as_deref())
+}
+
+/// Vendor names the catalog knows, for "Set vendor" to suggest.
+#[tauri::command]
+pub fn known_vendors() -> Vec<String> {
+    let mut names: Vec<String> = patchpilot_catalog::current()
+        .file()
+        .vendors
+        .iter()
+        .map(|v| v.name.clone())
+        .collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names
+}
+
 /// Scan this machine with the standard folders and save the snapshot.
 /// `name` names the machine on its first scan; later scans keep the saved name
 /// unless a new one is given.
@@ -298,7 +332,10 @@ pub(crate) fn db_path() -> Result<PathBuf, String> {
 }
 
 pub(crate) fn open(db: &Path) -> Result<Store, String> {
-    Store::open(db).map_err(|e| format!("{}: {e}", db.display()))
+    let store = Store::open(db).map_err(|e| format!("{}: {e}", db.display()))?;
+    // The vendors the user set, here or on a linked machine (decision #139).
+    patchpilot_local::vendors::load(&store)?;
+    Ok(store)
 }
 
 pub(crate) fn err(e: StoreError) -> String {

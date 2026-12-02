@@ -37,6 +37,7 @@ pub mod transfer;
 pub mod ui_prefs;
 pub mod up_to_speed;
 pub mod vault;
+pub mod vendors;
 mod watch;
 
 use std::path::{Path, PathBuf};
