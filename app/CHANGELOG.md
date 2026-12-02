@@ -4,6 +4,12 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
+## 0.4.66 - 2026-12-02
+
+### Fixed
+
+- **Compare on the Primary machine no longer says "not in the Primary Rig yet".** What you added there since the Primary Rig was saved now reads "New here: 11 plug-ins, 15 apps…", the tray says the same, and the explanation paragraph is gone (the buttons explain themselves when you hover them).
+
 ## 0.4.65 - 2026-12-02
 
 ### Improved

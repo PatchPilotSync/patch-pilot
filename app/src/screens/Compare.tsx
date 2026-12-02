@@ -1012,7 +1012,7 @@ function Diff({
                 <div className="divide-y divide-line">
                   {group.map((s) => {
                 const all = byState.get(s) ?? [];
-                // A folded section builds nothing: "Not in Primary Rig yet" can hold ten thousand rows.
+                // A folded section builds nothing: "New here" can hold ten thousand rows.
                 const shown = filtered || folders.isOpen(s);
                 const subs = shown ? subGroups(all) : null;
                 const [glyph, tone] = STATE_TILE[s];
@@ -1422,7 +1422,7 @@ function stateLabel(s: ParityState, m: MachineCard): string {
   const here = m.is_this_machine ? "here" : `on ${m.name}`;
   switch (s) {
     case "extra":
-      return "Not in Primary Rig yet";
+      return `New ${here}`;
     case "missing":
       return `Removed ${here}`;
     case "modified":
@@ -1442,7 +1442,7 @@ function stateHint(s: ParityState, m: MachineCard, version: number): string {
   const here = m.is_this_machine ? "here" : `on ${m.name}`;
   switch (s) {
     case "extra":
-      return `${m.is_this_machine ? "Here" : `On ${m.name}`}, but not in Primary Rig v${version}: added after it was saved, or a kind of file Patch Pilot started tracking since. Doesn't affect the score.`;
+      return `Added ${here} after ${saved}, or a kind of file Patch Pilot started tracking since. Update Primary Rig saves it. Doesn't affect the score.`;
     case "missing":
       return `Removed or moved after ${saved}. Put it back, or update the Primary Rig to leave it out.`;
     case "modified":
@@ -1525,6 +1525,7 @@ function SuggestionsNotice({
   const firstLabel = firstRows[0] ? (data.suggestion_units[firstRows[0].product_id]?.label ?? firstRows[0].name) : "";
   const what = n === 1 ? firstLabel : groupSummary(data.machine.suggestion_groups);
   const where = data.machine.is_this_machine ? "this machine" : data.machine.name;
+  const here = data.machine.is_this_machine ? "here" : `on ${data.machine.name}`;
   const source = data.machine.golden_source;
   const v = data.golden_version;
   const unitRow = (key: string, rs: ComparisonRow[]) => {
@@ -1564,7 +1565,7 @@ function SuggestionsNotice({
           {r.state !== "extra"
             ? `${r.golden_version ?? "?"} → ${r.machine_version ?? "?"}`
             : source
-              ? "not in Primary Rig yet"
+              ? "new"
               : "not in Primary Rig"}
         </span>
       </button>
@@ -1580,22 +1581,24 @@ function SuggestionsNotice({
     <Notice
       icon="star"
       text={
-        source ? `On ${where}, not in the Primary Rig yet: ${what}` : `Could go into the Primary Rig from ${where}: ${what}`
+        source ? (
+          <span title={`Added ${here} after Primary Rig v${v} was saved. Update Primary Rig saves it all as v${v + 1}.`}>
+            New {here}: {what}
+          </span>
+        ) : (
+          `Could go into the Primary Rig from ${where}: ${what}`
+        )
       }
       open={open}
       onToggle={() => setOpen(!open)}
       toggle={["Review", "Hide"]}
     >
-      <div className="flex items-center gap-2">
-        <p className="min-w-0 flex-1 text-dim">
-          {source
-            ? `Update makes v${v + 1} from ${data.machine.name}'s latest scan; Add takes one at a time. Ignore stops suggesting it.`
-            : `Add puts ${data.machine.name}'s copy in a new Primary Rig version for every machine. Ignore stops suggesting it.`}
-        </p>
+      <div className="flex items-center justify-end gap-2">
         {n > 1 && (
           <Button
             variant="link"
             disabled={suggest.busy}
+            title="Puts these in a new Primary Rig version for every machine."
             onClick={() => suggest.add(rows.map((r) => r.product_id))}
             className="h-6 shrink-0 px-2"
           >
@@ -1603,7 +1606,12 @@ function SuggestionsNotice({
           </Button>
         )}
         {source && (
-          <Button disabled={suggest.busy} onClick={suggest.update} className="h-6 shrink-0 px-2.5">
+          <Button
+            disabled={suggest.busy}
+            title={`Saves Primary Rig v${v + 1} from ${data.machine.name}'s latest scan.`}
+            onClick={suggest.update}
+            className="h-6 shrink-0 px-2.5"
+          >
             Update Primary Rig
           </Button>
         )}
