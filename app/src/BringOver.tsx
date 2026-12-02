@@ -241,7 +241,14 @@ export function BringOver({ onError }: { onError: (e: string) => void }) {
                         className="pl-5 pr-1 text-xs"
                         open={folders.isOpen(id)}
                         onToggle={() => folders.toggle(id)}
-                        badges={view.linked && ticked < ks.length && <Badge>{ticked} ticked</Badge>}
+                        badges={
+                          view.linked &&
+                          ticked < ks.length && (
+                            <Badge title="How many files in this folder are ticked to bring over. Unticked ones stay behind.">
+                              {ticked} ticked
+                            </Badge>
+                          )
+                        }
                         actions={
                           <>
                             {ignoreAction(`${app} ${plural(lower(kind))}`, ks)}
@@ -457,7 +464,11 @@ function FileLine({
             <Badge>Needs a file too large to send</Badge>
           </span>
         ) : (
-          f.replaces && <Badge tone="amber">Updates this machine's copy</Badge>
+          f.replaces && (
+            <Badge tone="amber" title="This machine already has this file, with different contents. Bringing it over replaces yours; your copy is saved first, so History can bring it back.">
+              Updates this machine's copy
+            </Badge>
+          )
         )}
         {ignore}
       </label>

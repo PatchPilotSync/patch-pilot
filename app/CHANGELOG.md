@@ -4,11 +4,29 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
-## 0.4.72 - 2026-12-02
+## 0.4.73 - 2026-12-02
 
 ### Fixed
 
 - **Syncing through GitHub downloads only what changed.** A Mac or PC that was missing more than 50 files used to download your whole GitHub repo again (several gigabytes, mostly old backup lists), which is why the Mac kept showing thousands of files downloading. Patch Pilot now asks GitHub for exactly the files this machine doesn't have, looks only in folders that changed since the last sync, and does nothing at all when nothing changed. A GitHub answer that was cut off can no longer make Patch Pilot think files were removed and fetch them all again.
+
+## 0.4.71 - 2026-12-02
+
+### Improved
+
+- **Hover for an explanation, everywhere.** Rest the pointer on a group, tag, number or button and a small note says what it means, in plain words: what "New here", "Edited here" or "Not in Primary" are and whether they lower the score, what the parity score measures, what a tag like "template" or "edited since" is telling you, what each plug-in format is, and what a button will do before you click it. The notes open quickly and match the app's look.
+- **Compare's "Item by item" list can be put away.** A Hide button at its top folds the whole list to one line ("Item by item · 3 need a look"). Patch Pilot remembers the choice.
+
+### Fixed
+
+- **Versions in "Updated here" read old to new.** A plug-in you updated showed as "1.11.1 → 1.11.0", which looked like a downgrade. It now reads "1.11.0 → 1.11.1", and hovering the versions says which is installed and which is in the Primary Rig.
+
+## 0.4.70 - 2026-12-02
+
+### Fixed
+
+- **This machine no longer sits on "Checking…" when you switch back to it.** It shows the last sync status right away and checks again quietly. Patch Pilot used to re-read every backup's file list each time; it now reads each one once.
+- **"Getting in sync" no longer gives your other machine's to-dos.** It now says what this machine is waiting for.
 
 ## 0.4.69 - 2026-12-02
 

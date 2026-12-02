@@ -124,7 +124,11 @@ export function Tray() {
         {machine && view?.golden_version === null && <Hint icon="star" text="Make a Primary Rig to compare your machines." />}
 
         {view && view.golden_version !== null && (
-          <h2 className="-mb-1 px-1 text-[11px] text-dim">Parity with Primary Rig v{view.golden_version}</h2>
+          <h2 className="-mb-1 px-1 text-[11px] text-dim">
+            <span title="How closely each machine matches the Primary Rig, the saved setup every machine aims for. 100 means nothing is missing, outdated or changed.">
+              Parity with Primary Rig v{view.golden_version}
+            </span>
+          </h2>
         )}
         {view && view.golden_version !== null && (
           <Panel divided>
@@ -165,7 +169,12 @@ export function Tray() {
             ) : (
               <>
                 <h2 className="flex h-8 items-center gap-2 border-b border-line px-3 text-[11px] text-dim">
-                  <span className="min-w-0 flex-1 truncate">This machine needs</span>
+                  <span
+                    className="min-w-0 flex-1 truncate"
+                    title="In the Primary Rig, but missing, outdated or changed on this machine. Get Up To Speed walks through them."
+                  >
+                    This machine needs
+                  </span>
                   <span className="tabular-nums">{todo.length}</span>
                 </h2>
                 <ul className="py-1">
@@ -192,7 +201,12 @@ export function Tray() {
       </div>
 
       <footer className="flex h-12 shrink-0 items-center gap-1 border-t border-line bg-panel px-2.5">
-        <IconButton label="Rescan this machine" onClick={rescan} disabled={scanning || !machine}>
+        <IconButton
+          label="Rescan this machine"
+          hint="Rescan this machine: look again at what's installed. Takes a few seconds and changes nothing."
+          onClick={rescan}
+          disabled={scanning || !machine}
+        >
           <path d="M20 11a8 8 0 1 0-2.3 5.7" />
           <path d="M20 4v7h-7" />
         </IconButton>
@@ -207,7 +221,14 @@ export function Tray() {
               <ExpandIcon />
               Expand
             </Button>
-            {!primary && <Button onClick={() => openMainWindow(behind.id, true)}>Get Up To Speed</Button>}
+            {!primary && (
+              <Button
+                title="A checklist of what to install, update or bring over so this machine matches the Primary Rig."
+                onClick={() => openMainWindow(behind.id, true)}
+              >
+                Get Up To Speed
+              </Button>
+            )}
           </>
         ) : (
           <Button title="Open the full window" onClick={() => openMainWindow()}>
@@ -224,7 +245,11 @@ function MachineRow({ m, onOpen }: { m: MachineCard; onOpen: () => void }) {
   return (
     <button
       onClick={onOpen}
-      title={`Open ${m.name} in the full window`}
+      title={
+        m.score === null
+          ? `Open ${m.name} in the full window`
+          : `${m.name} matches the Primary Rig ${m.score} out of 100. Click to see what's different.`
+      }
       className="flex h-11 w-full items-center gap-2.5 px-2 text-left hover:bg-sel/50"
     >
       <Tile name="desktop" tone={scoreTone(m.score)} />
@@ -338,11 +363,14 @@ function Line({
 
 function IconButton({
   label,
+  hint,
   onClick,
   disabled,
   children,
 }: {
   label: string;
+  /** A longer hover hint than the label. */
+  hint?: string;
   onClick: () => void;
   disabled?: boolean;
   children: ReactNode;
@@ -350,7 +378,7 @@ function IconButton({
   return (
     <button
       aria-label={label}
-      title={label}
+      title={hint ?? label}
       onClick={onClick}
       disabled={disabled}
       className="flex h-8 w-8 items-center justify-center rounded-md text-fg hover:bg-sel disabled:opacity-40"

@@ -217,12 +217,20 @@ function DiffRow({
             </Badge>
           </span>
         )}
-        {r.needed_by_templates && <Badge tone="amber">template</Badge>}
+        {r.needed_by_templates && (
+          <span title="A template uses this plug-in, so it counts three times as much towards the score.">
+            <Badge tone="amber">template</Badge>
+          </span>
+        )}
         {r.missing_formats.map((f) => (
-          <Badge key={f}>no {FORMAT_LABEL[f]}</Badge>
+          <span key={f} title={`The Primary Rig has this as ${FORMAT_LABEL[f]} too; that format isn't installed.`}>
+            <Badge>no {FORMAT_LABEL[f]}</Badge>
+          </span>
         ))}
         {(!label || versionPair(r)) && (
-          <span className="w-28 shrink-0 text-right font-mono text-[11px] text-dim">{versionPair(r)}</span>
+          <span className="w-28 shrink-0 text-right font-mono text-[11px] text-dim" title={versionHint(r)}>
+            {versionPair(r)}
+          </span>
         )}
       </button>
       {ignore && OPEN_STATES.includes(r.state) && (
@@ -740,6 +748,9 @@ function Diff({
   const [filtering, setFiltering] = useState(false);
   // Every group starts folded (decision #134): the counts say where to look.
   const folders = useFolders("compare");
+  // The whole list can be put away (decision #140); the choice is remembered.
+  const panel = useFolders("compare.panel", () => true);
+  const showItems = panel.isOpen("items");
 
   const vendors = useMemo(() => [...new Set(c.rows.map((r) => r.vendor).filter(Boolean))].sort(), [c]);
   const formats = useMemo(
@@ -763,6 +774,7 @@ function Diff({
   }, [c, vendor, format]);
   const shownStates = STATE_ORDER.filter((s) => byState.has(s));
   const anyOpen = shownStates.some((s) => folders.isOpen(s));
+  const needLook = c.rows.filter((r) => OPEN_STATES.includes(r.state)).length;
   const hasWork = c.rows.some((r) => ["missing", "incomplete", "outdated"].includes(r.state));
   // Anything a new Primary Rig version from this machine would change.
   const changed = c.rows.some((r) => r.state !== "in_parity" && r.state !== "not_applicable");
@@ -771,14 +783,21 @@ function Diff({
   return (
     <div className="flex flex-col pb-6">
       <header className="flex items-center gap-4 border-b border-line px-4 py-2.5">
-        <span className={`text-3xl font-semibold leading-none tracking-tight tabular-nums ${scoreColor(c.score)}`}>
+        <span
+          className={`text-3xl font-semibold leading-none tracking-tight tabular-nums ${scoreColor(c.score)}`}
+          title={`Parity score, out of 100: how closely ${machine.name} matches ${machine.profile ? `its ${machine.profile.name} profile of the Primary Rig` : "the Primary Rig"}. 100 means nothing is missing, outdated or changed. Things only this machine has don't lower it.`}
+        >
           {c.score}
         </span>
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-sm font-semibold">{machine.name}</h1>
           <p
             className="truncate text-xs text-dim"
-            title={machine.golden_source ? `Compared with Primary Rig v${data.golden_version}` : undefined}
+            title={
+              machine.golden_source
+                ? `The Primary Rig is a saved copy of this machine's setup (now v${data.golden_version}), and every other machine is measured against it. This screen shows what has changed ${here} since that copy was saved.`
+                : `${machine.name} measured against Primary Rig v${data.golden_version}, the saved setup every machine aims for${machine.profile ? `, leaving out what the ${machine.profile.name} profile excludes` : ""}.`
+            }
           >
             {machine.golden_source
               ? `Primary machine · what changed ${here} since the Primary Rig was saved`
@@ -940,17 +959,28 @@ function Diff({
       <Panel divided className="mx-3 mt-3">
         <div className="flex flex-col gap-1.5 py-1.5 pl-4 pr-2">
           <div className="flex items-center gap-1">
-            <Label className="min-w-0 flex-1 truncate">Item by item</Label>
-            <Button
-              variant={filtered ? "link" : "quiet"}
-              className="h-6 shrink-0 gap-1.5 px-2"
-              aria-expanded={filtering}
-              onClick={() => setFiltering(!filtering)}
-            >
-              <Glyph name="sliders" size={12} />
-              {filtered ? `Filter: ${[vendor, format && FORMAT_LABEL[format]].filter(Boolean).join(", ")}` : "Filter"}
-            </Button>
-            {shownStates.length > 1 && (
+            <Label className="min-w-0 flex-1 truncate">
+              <span
+                title={`Everything Patch Pilot compared ${machine.golden_source ? `${here} with the saved Primary Rig` : `between ${machine.name} and the Primary Rig`}: plug-ins, apps, templates, scripts and presets, grouped by how they differ. Click a group to open it. Hover a group's name to see what it means.`}
+              >
+                Item by item
+              </span>
+              {!showItems &&
+                ` · ${needLook > 0 ? `${needLook.toLocaleString()} ${needLook === 1 ? "needs" : "need"} a look` : "nothing needs a look"}`}
+            </Label>
+            {showItems && (
+              <Button
+                variant={filtered ? "link" : "quiet"}
+                className="h-6 shrink-0 gap-1.5 px-2"
+                aria-expanded={filtering}
+                onClick={() => setFiltering(!filtering)}
+                title="Show only one vendor's items, or only one plug-in format."
+              >
+                <Glyph name="sliders" size={12} />
+                {filtered ? `Filter: ${[vendor, format && FORMAT_LABEL[format]].filter(Boolean).join(", ")}` : "Filter"}
+              </Button>
+            )}
+            {showItems && shownStates.length > 1 && (
               <Button
                 variant="quiet"
                 className="h-6 shrink-0 px-2"
@@ -959,8 +989,22 @@ function Diff({
                 {anyOpen ? "Collapse all" : "Expand all"}
               </Button>
             )}
+            <Button
+              variant="quiet"
+              className="h-6 shrink-0 gap-2 px-2"
+              aria-expanded={showItems}
+              onClick={() => panel.toggle("items")}
+              title={
+                showItems
+                  ? "Put this list away. The score above still counts everything, and Patch Pilot remembers your choice."
+                  : "Show every compared item, grouped by how it differs."
+              }
+            >
+              {showItems ? "Hide" : "Show"}
+              <Chevron open={showItems} />
+            </Button>
           </div>
-          {filtering && (
+          {showItems && filtering && (
             <div className="flex items-center gap-1.5 pb-1">
               <select
                 value={vendor}
@@ -1003,16 +1047,27 @@ function Diff({
         </div>
 
         {/* What needs work first, apart from what's only different. */}
-        {(
+        {showItems &&
+          (
           [
-            ["Needs a look", shownStates.filter((s) => OPEN_STATES.includes(s))],
-            ["Fine as they are", shownStates.filter((s) => !OPEN_STATES.includes(s))],
+            [
+              "Needs a look",
+              "Differences that lower the score, or that you may want to do something about.",
+              shownStates.filter((s) => OPEN_STATES.includes(s)),
+            ],
+            [
+              "Fine as they are",
+              "Nothing to do here: these either match the Primary Rig or differ in a way that doesn't lower the score.",
+              shownStates.filter((s) => !OPEN_STATES.includes(s)),
+            ],
           ] as const
         ).map(
-          ([heading, group]) =>
+          ([heading, hint, group]) =>
             group.length > 0 && (
               <div key={heading}>
-                <Label className="px-4 pb-0.5 pt-2">{heading}</Label>
+                <Label className="px-4 pb-0.5 pt-2">
+                  <span title={hint}>{heading}</span>
+                </Label>
                 <div className="divide-y divide-line">
                   {group.map((s) => {
                 const all = byState.get(s) ?? [];
@@ -1023,7 +1078,8 @@ function Diff({
                 return (
                   <Folder
                     key={s}
-                    title={<span title={stateHint(s, machine, data.golden_version)}>{stateLabel(s, machine)}</span>}
+                    title={stateLabel(s, machine)}
+                    hint={stateHint(s, machine, data.golden_version)}
                     count={all.length}
                     icon={<Tile name={glyph} tone={tone} />}
                     className="pl-3 pr-4"
@@ -1119,7 +1175,7 @@ function Diff({
               </div>
             ),
         )}
-        {!shownStates.length && filtered && (
+        {showItems && !shownStates.length && filtered && (
           <p className="px-4 py-2.5 text-xs text-dim">Nothing to show with these filters.</p>
         )}
       </Panel>
@@ -1412,7 +1468,19 @@ function versionPair(r: ComparisonRow): string {
   const m = r.machine_version ?? "";
   if (r.state === "missing") return g;
   if (r.state === "extra" || g === m) return m;
+  // Old to new, whichever side has the new one.
+  if (r.state === "newer_than_golden") return `${g || "?"} → ${m || "?"}`;
   return `${m || "?"} → ${g || "?"}`;
+}
+
+/** The versions behind {@link versionPair}, each named. */
+function versionHint(r: ComparisonRow): string | undefined {
+  const g = r.golden_version ?? "";
+  const m = r.machine_version ?? "";
+  if (!g && !m) return undefined;
+  if (r.state === "missing") return `Version in the Primary Rig: ${g}`;
+  if (r.state === "extra" || g === m) return `Installed version: ${m}`;
+  return `Installed: ${m || "unknown"}\nIn the Primary Rig: ${g || "unknown"}`;
 }
 
 /**
@@ -1441,23 +1509,32 @@ function stateLabel(s: ParityState, m: MachineCard): string {
 }
 
 function stateHint(s: ParityState, m: MachineCard, version: number): string {
-  if (!m.golden_source) return STATE_HINT[s];
-  const saved = `Primary Rig v${version} was saved`;
-  const here = m.is_this_machine ? "here" : `on ${m.name}`;
+  // The hints are written for this machine; another machine goes by its name.
+  if (!m.golden_source) {
+    return m.is_this_machine
+      ? STATE_HINT[s]
+      : STATE_HINT[s].replaceAll("This machine", m.name).replaceAll("this machine", m.name);
+  }
+  const rig = `Primary Rig v${version}`;
+  const here = m.is_this_machine ? "on this machine" : `on ${m.name}`;
   switch (s) {
     case "extra":
-      return `Added ${here} after ${saved}, or a kind of file Patch Pilot started tracking since. Update Primary Rig saves it. Doesn't affect the score.`;
+      return `${cap(here)}, but not in the saved ${rig} yet: installed or added since it was saved, or a kind of file Patch Pilot only began tracking later. Nothing is wrong and the score isn't lowered. Update Primary Rig makes these part of the rig your other machines aim for.`;
     case "missing":
-      return `Removed or moved after ${saved}. Put it back, or update the Primary Rig to leave it out.`;
+      return `In the saved ${rig}, but no longer found ${here}: uninstalled, moved or renamed since. Put it back, or choose Update Primary Rig if you meant to drop it.`;
     case "modified":
-      return `Changed ${here} after ${saved}.`;
+      return `The file ${here} no longer matches the copy saved in ${rig}: it was edited since. Update Primary Rig keeps the edit as the new standard for every machine.`;
     case "newer_than_golden":
-      return `Updated ${here} after ${saved}.`;
+      return `A newer version is installed ${here} than when ${rig} was saved. Nothing to fix. Update Primary Rig makes the newer version the one other machines aim for.`;
     case "outdated":
-      return `An older version than when ${saved}.`;
+      return `An older version is installed ${here} than when ${rig} was saved. Update it, or choose Update Primary Rig if you rolled it back on purpose.`;
     default:
       return STATE_HINT[s];
   }
+}
+
+function cap(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 /** "Propose to Primary Rig" (M9): add or ignore what a machine has that the Primary Rig doesn't. */

@@ -3,6 +3,7 @@ import { FilesGuide } from "../FilesGuide";
 import { BigFiles } from "../BigFiles";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  FORMAT_HINT,
   FORMAT_LABEL,
   openVendorApp,
   sourceLabel,
@@ -162,7 +163,12 @@ export function Rig({
             {timeAgo(machine.scanned_at)}
           </p>
         </div>
-        <Button variant="quiet" onClick={onRescan} disabled={busy}>
+        <Button
+          variant="quiet"
+          onClick={onRescan}
+          disabled={busy}
+          title="Look again at what's installed on this machine. Takes a few seconds and changes nothing. Patch Pilot also rescans by itself when your plug-in folders change."
+        >
           Rescan
         </Button>
       </header>
@@ -193,7 +199,12 @@ export function Rig({
           className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3 text-left"
         >
           <Chevron open={advanced} />
-          <span className="font-medium">Advanced</span>
+          <span
+            className="font-medium"
+            title="The full detail behind this screen: every plug-in, drive and preset folder, and how sync is set up. Nothing in here needs doing."
+          >
+            Advanced
+          </span>
           <span className="min-w-0 truncate text-dim">
             {advanced ? "Everything Patch Pilot knows about this machine" : advancedHint(inv.products, alerts.length)}
           </span>
@@ -243,6 +254,7 @@ export function Rig({
       <Panel className="mx-3 mt-3">
         <Folder
           title="All plug-ins"
+          hint="Every plug-in found in this machine's plug-in folders. Patch Pilot reads their names and versions only: it never opens, moves or copies a plug-in."
           count={inv.products}
           icon={<Tile name="knob" />}
           className="pl-3 pr-4"
@@ -251,11 +263,14 @@ export function Rig({
           badges={
             <>
               {alerts.length > 0 && (
-                <Badge>
+                <Badge title="Plug-ins with a newer version out than the one installed here. Patch Pilot only tells you; updating is done with the vendor's own app or installer.">
                   {alerts.length} update{alerts.length === 1 ? "" : "s"}
                 </Badge>
               )}
-              <span className="text-[11px] text-dim">
+              <span
+                className="text-[11px] text-dim"
+                title="Files counts each format separately, so one plug-in installed as VST3 and AAX is two files. Read only: Patch Pilot never changes your plug-ins."
+              >
                 {plural(vendorCount, "vendor")} · {plural(inv.plugins, "file")} · read only
               </span>
             </>
@@ -269,7 +284,7 @@ export function Rig({
             ))}
             <span className="ml-2 flex flex-wrap gap-2 text-xs text-dim">
               {inv.formats.map((f) => (
-                <span key={f.format}>
+                <span key={f.format} title={FORMAT_HINT[f.format]}>
                   {FORMAT_LABEL[f.format]} <span className="tabular-nums">{f.count}</span>
                 </span>
               ))}
@@ -330,6 +345,7 @@ export function Rig({
         {machine.disks.length > 0 && (
           <Folder
             title="Drives"
+            hint="This machine's drives and their free space, so you can see whether a sample library or a big install will fit."
             count={machine.disks.length}
             icon={<Tile name="drive" />}
             className="pl-3 pr-4"
@@ -343,6 +359,7 @@ export function Rig({
         {inv.presets.length > 0 && (
           <Folder
             title="Preset folders"
+            hint="Folders where your plug-ins and DAWs keep the presets you saved. These are your own small files, so linked machines can bring them over. Factory content and sample libraries are never copied."
             count={inv.presets.length}
             icon={<Tile name="folder" />}
             className="pl-3 pr-4"
@@ -370,6 +387,7 @@ export function Rig({
         {inv.apps.length > 0 && (
           <Folder
             title="Vendor apps and licensing tools"
+            hint="Vendor apps install and update a company's plug-ins (Native Access, Waves Central...). Licensing tools hold your licenses (iLok...). Patch Pilot only notes that they're installed: it never signs in or touches a license."
             count={inv.apps.length}
             icon={<Tile name="apps" />}
             className="pl-3 pr-4"
@@ -514,7 +532,7 @@ function Summary({
         (golden.from_this_machine ? (
           <span
             className="mr-1 flex shrink-0 items-center gap-1.5 text-xs text-dim"
-            title="Your other machines are compared to this one."
+            title={`The Primary Rig is the saved setup every machine aims for. It was saved from this machine (now version ${golden.version}), so your other machines are measured against this one.`}
           >
             <Glyph name="star" size={13} className="text-ok" />
             Primary Rig v{golden.version}
@@ -525,7 +543,11 @@ function Summary({
             {score !== null && (
               <span className={`text-[15px] font-semibold tabular-nums ${scoreColor(score)}`}>{score}</span>
             )}
-            <span>{score !== null ? "parity with" : "Compared to"} Primary Rig v{golden.version}</span>
+            <span
+              title={`Parity is how closely this machine matches the Primary Rig, the saved setup every machine aims for (now version ${golden.version}). 100 means nothing is missing, outdated or changed. Compare shows the reasons.`}
+            >
+              {score !== null ? "parity with" : "Compared to"} Primary Rig v{golden.version}
+            </span>
           </span>
         ))}
     </div>
@@ -580,7 +602,9 @@ function Updates({ alerts }: { alerts: UpdateAlert[] }) {
             <span className="font-mono text-[11px] text-dim">
               {a.installed} → <span className="text-fg">{a.latest}</span>
             </span>
-            <span className="w-36 truncate text-right text-[11px] text-dim">{sourceLabel(a.source)}</span>
+            <span className="w-36 truncate text-right text-[11px] text-dim" title="Where the newer version was seen.">
+              {sourceLabel(a.source)}
+            </span>
           </li>
         ))}
       </ul>
@@ -599,12 +623,19 @@ function ProductLine({ p, vendor, update }: { p: ProductRow; vendor: string | nu
         {vendor && <span className="ml-2 text-xs text-dim">{vendor}</span>}
       </span>
       {update && (
-        <span title={`${update.latest} ${sourceLabel(update.source)}`}>
+        <span
+          title={`Version ${update.latest} is out (${sourceLabel(update.source)}). Patch Pilot only tells you: update with the vendor's own app or installer.`}
+        >
           <Badge>update</Badge>
         </span>
       )}
       <span className="text-xs text-dim">{p.formats.map((f: PluginFormat) => FORMAT_LABEL[f]).join(" · ")}</span>
-      <span className="w-16 text-right font-mono text-[11px] text-dim">{p.version ?? "?"}</span>
+      <span
+        className="w-16 text-right font-mono text-[11px] text-dim"
+        title={p.version ? undefined : "This plug-in's files don't say which version it is."}
+      >
+        {p.version ?? "?"}
+      </span>
     </li>
   );
 }
@@ -646,7 +677,12 @@ function GoldenLine({
         </>
       }
       actions={
-        <Button onClick={onMakeGolden} disabled={busy} className="h-6 shrink-0 px-2.5">
+        <Button
+          onClick={onMakeGolden}
+          disabled={busy}
+          className="h-6 shrink-0 px-2.5"
+          title="Saves a list of what's installed on this machine now as the Primary Rig: the setup your other machines are measured against. No files are copied, and you can update it any time."
+        >
           Make Primary
         </Button>
       }
