@@ -748,7 +748,7 @@ function Diff({
   const [filtering, setFiltering] = useState(false);
   // Every group starts folded (decision #134): the counts say where to look.
   const folders = useFolders("compare");
-  // The whole list can be put away (decision #139); the choice is remembered.
+  // The whole list can be put away (decision #140); the choice is remembered.
   const panel = useFolders("compare.panel", () => true);
   const showItems = panel.isOpen("items");
 
