@@ -5,6 +5,7 @@ import { onUiChanged, settingsView, type SettingsView } from "./api";
 import App from "./App";
 import { CrashBoundary } from "./Crash";
 import { Tray } from "./screens/Tray";
+import { Tips } from "./Tips";
 import "./index.css";
 
 // One front end, two windows: the main window and the tray popover.
@@ -34,5 +35,6 @@ onUiChanged(applyLook);
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <CrashBoundary updates={!isTray}>{isTray ? <Tray /> : <App />}</CrashBoundary>
+    <Tips />
   </StrictMode>,
 );

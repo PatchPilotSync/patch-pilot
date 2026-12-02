@@ -447,7 +447,11 @@ function Row({
             <span className="truncate font-medium">{meta.product || item.file_name}</span>
             {meta.version && <span className="font-mono text-[11px] text-dim">{meta.version}</span>}
             <span className="text-[11px] text-dim">{meta.os ? OS_LABEL[meta.os] : "Any OS"}</span>
-            {!meta.product_id && <Badge tone="amber">check the name</Badge>}
+            {!meta.product_id && (
+              <Badge tone="amber" title="Patch Pilot couldn't match this installer to a plug-in it knows, so the name is a guess from the file name. Edit fixes it.">
+                check the name
+              </Badge>
+            )}
           </span>
           <span className="block truncate text-[11px] text-dim" title={item.path}>
             {item.file_name} · {formatSize(item.size)} · {timeAgo(item.modified)}

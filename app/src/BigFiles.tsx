@@ -132,7 +132,13 @@ export function BigFiles({
                   <span className="shrink-0 text-[11px] text-dim">
                     {formatMb(f.size)} · for {f.machines.join(", ")}
                   </span>
-                  {f.sent ? <Badge>Sent, waiting for pickup</Badge> : sending && <Badge>Sending…</Badge>}
+                  {f.sent ? (
+                    <Badge title="Copied into your cloud folder. The other machine picks it up once its cloud app has downloaded it and Patch Pilot is open there.">
+                      Sent, waiting for pickup
+                    </Badge>
+                  ) : (
+                    sending && <Badge>Sending…</Badge>
+                  )}
                 </li>
               ))}
             </ul>

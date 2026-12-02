@@ -459,7 +459,7 @@ impl Catalog {
     }
 
     /// Where a plug-in listed as `id` goes when the user says its vendor is
-    /// `vendor` (decision #140): the new product ID and the vendor's display
+    /// `vendor` (decision #141): the new product ID and the vendor's display
     /// name. A vendor the catalog knows takes its ID and name, and its
     /// products their catalog IDs.
     pub fn vendor_fixed(&self, id: &ProductId, vendor: &str) -> Option<(ProductId, String)> {
@@ -660,7 +660,7 @@ fn fixes_cell() -> &'static RwLock<Arc<BTreeMap<String, String>>> {
     FIXES.get_or_init(Default::default)
 }
 
-/// The vendors the user set for plug-ins (decision #140), `product ID ->
+/// The vendors the user set for plug-ins (decision #141), `product ID ->
 /// vendor`, as last passed to [`set_vendor_fixes`].
 pub fn vendor_fixes() -> Arc<BTreeMap<String, String>> {
     fixes_cell()

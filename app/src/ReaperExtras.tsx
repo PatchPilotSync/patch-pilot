@@ -139,7 +139,11 @@ export function ReaperExtras({ onError }: { onError: (e: string) => void }) {
               <li key={f.name} className="py-0.5">
                 <div className="flex items-center gap-2">
                   <span className="min-w-0 flex-1 truncate">{f.name}</span>
-                  {f.proposed === null && <Badge tone="amber">Not found here</Badge>}
+                  {f.proposed === null && (
+                    <Badge tone="amber" title="The Primary Rig points Reaper at this folder, but no folder like it was found on this machine. Patch Pilot can't set it for you until the folder exists.">
+                      Not found here
+                    </Badge>
+                  )}
                 </div>
                 <div className="truncate text-[11px] text-dim" title={f.proposed ?? f.golden}>
                   {f.proposed !== null

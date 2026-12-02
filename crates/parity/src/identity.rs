@@ -27,7 +27,7 @@ const UNKNOWN: &str = "unknown/";
 /// `unknown/<name>` product IDs between them. Returns how many distinct IDs
 /// were renamed.
 pub fn align_products(a: &mut Manifest, b: &mut Manifest) -> usize {
-    // With the vendors the user set (decision #140).
+    // With the vendors the user set (decision #141).
     let canonical =
         patchpilot_catalog::canonicalize_for_user(a) + patchpilot_catalog::canonicalize_for_user(b);
     // name slug -> known IDs with that name
@@ -386,7 +386,7 @@ mod tests {
             .filter(|r| !have.contains(r))
             .collect();
         // Gullfoss and VintageVerb aren't there (the catalog still names
-        // VintageVerb's vendor, decision #140); "One" fits two plug-ins.
+        // VintageVerb's vendor, decision #141); "One" fits two plug-ins.
         assert_eq!(
             missing,
             [

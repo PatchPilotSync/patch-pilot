@@ -4,7 +4,7 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
-## 0.4.71 - 2026-12-02
+## 0.4.73 - 2026-12-02
 
 ### New
 
@@ -13,6 +13,17 @@ becomes its release notes, which the app shows when it offers that update
 ### Fixed
 
 - **Fewer plug-ins under "Unknown vendor".** Older Valhalla plug-ins (ValhallaDelay, ValhallaShimmer) now go under Valhalla DSP, T-RackS 5 under IK Multimedia, VISION 4X under Excite Audio, MORPH and MORPH SC under Zynaptiq, and a DynOne3 AAX joins the DynOne3 you already have under Leapwing Audio. Plug-ins like Soundtower's PRO 3 PlugSE also get their vendor and version now. This takes effect on the scan after updating.
+
+## 0.4.71 - 2026-12-02
+
+### Improved
+
+- **Hover for an explanation, everywhere.** Rest the pointer on a group, tag, number or button and a small note says what it means, in plain words: what "New here", "Edited here" or "Not in Primary" are and whether they lower the score, what the parity score measures, what a tag like "template" or "edited since" is telling you, what each plug-in format is, and what a button will do before you click it. The notes open quickly and match the app's look.
+- **Compare's "Item by item" list can be put away.** A Hide button at its top folds the whole list to one line ("Item by item · 3 need a look"). Patch Pilot remembers the choice.
+
+### Fixed
+
+- **Versions in "Updated here" read old to new.** A plug-in you updated showed as "1.11.1 → 1.11.0", which looked like a downgrade. It now reads "1.11.0 → 1.11.1", and hovering the versions says which is installed and which is in the Primary Rig.
 
 ## 0.4.70 - 2026-12-02
 

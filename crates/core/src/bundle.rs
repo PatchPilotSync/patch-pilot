@@ -97,7 +97,7 @@ pub struct IgnoreEntry {
 }
 
 /// A vendor the user set for a plug-in Patch Pilot couldn't place, or
-/// placed wrongly (decision #140). Applies on every machine.
+/// placed wrongly (decision #141). Applies on every machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct VendorFix {
     /// The plug-in's product ID as it was listed, e.g. `unknown/rev2mmeditor`.

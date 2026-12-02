@@ -75,7 +75,12 @@ export function Duplicates() {
       <div className="flex h-9 items-center gap-1.5 pl-3 pr-2 hover:bg-sel/60">
         <span className="w-2.5 shrink-0" aria-hidden="true" />
         <Tile name="copies" />
-        <span className="shrink-0 font-medium">Duplicate presets</span>
+        <span
+          className="shrink-0 font-medium"
+          title="The same preset saved in more than one folder, found by comparing the files' contents, not their names. Find only looks. Clean up removes the extra copies and saves them first, so History can bring them back."
+        >
+          Duplicate presets
+        </span>
         <span className="ml-1.5 min-w-0 flex-1 truncate text-[11px] text-dim">
           {found === null
             ? "The same preset saved in more than one folder, matched by contents"
@@ -157,7 +162,7 @@ export function Duplicates() {
                         >
                           {SHOW_IN_FOLDER}
                         </Button>
-                        {i === 0 && <Badge>suggested</Badge>}
+                        {i === 0 && <Badge title="The copy Patch Pilot would keep: the one in the plug-in's own folder. Pick another to keep that instead.">suggested</Badge>}
                       </li>
                     );
                   })}

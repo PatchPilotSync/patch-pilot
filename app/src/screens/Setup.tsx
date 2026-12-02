@@ -258,7 +258,10 @@ function Progress({
   return (
     <div className="flex flex-col pb-6">
       <header className="flex items-center gap-4 px-4 py-2.5">
-        <span className={`text-3xl font-semibold leading-none tracking-tight tabular-nums ${scoreColor(p.score_now)}`}>
+        <span
+          className={`text-3xl font-semibold leading-none tracking-tight tabular-nums ${scoreColor(p.score_now)}`}
+          title="Parity score, out of 100: how closely this machine matches the Primary Rig right now. It climbs as you work down the list."
+        >
           {p.score_now}
         </span>
         <div className="min-w-0 flex-1">
@@ -268,10 +271,14 @@ function Progress({
             v{a.golden_version} · started {timeAgo(a.started_at)}
           </p>
         </div>
-        <Button variant="quiet" onClick={onReport}>
+        <Button variant="quiet" onClick={onReport} title="A summary of this setup so far, to copy or save.">
           Report
         </Button>
-        <Button variant="quiet" onClick={onRescan}>
+        <Button
+          variant="quiet"
+          onClick={onRescan}
+          title="Look again at what's installed, so steps you've finished get ticked off. Changes nothing."
+        >
           Rescan
         </Button>
       </header>
@@ -365,7 +372,12 @@ function Progress({
       </Panel>
 
       <div className="px-4 pt-3">
-        <Button variant="quiet" onClick={onClose} className="-ml-3">
+        <Button
+          variant="quiet"
+          onClick={onClose}
+          className="-ml-3"
+          title="Closes this checklist. Nothing you installed is undone, and Get Up To Speed still lists whatever is left."
+        >
           Stop setup
         </Button>
       </div>

@@ -859,7 +859,7 @@ impl Store {
     }
 
     /// Set (or with an empty vendor, put back) a plug-in's vendor (decision
-    /// #140). The later change wins; false if nothing changed.
+    /// #141). The later change wins; false if nothing changed.
     pub fn set_vendor_fix(&mut self, fix: &VendorFix) -> Result<bool> {
         let existing: Option<(String, i64)> = self
             .conn
