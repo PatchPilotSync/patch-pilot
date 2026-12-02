@@ -39,7 +39,8 @@ pub struct ComparisonRow {
     pub golden_version: Option<String>,
     pub machine_version: Option<String>,
     pub missing_formats: Vec<PluginFormat>,
-    /// Weakest identity confidence among the product's items on both sides.
+    /// Best identity confidence among the product's items on both sides: one
+    /// copy read from metadata identifies the product.
     pub confidence: Confidence,
     /// A template on either side uses it, so it weighs more in the score.
     pub needed_by_templates: bool,
@@ -129,7 +130,7 @@ pub fn compare(golden: &Manifest, profile: &TargetProfile, machine: &Manifest) -
                 confidence: items
                     .iter()
                     .map(|i| i.confidence)
-                    .min_by_key(|c| confidence_rank(*c))
+                    .max_by_key(|c| confidence_rank(*c))
                     .unwrap_or_default(),
                 needed_by_templates: needed.contains(&d.product_id),
                 golden_items: sides(target_side),

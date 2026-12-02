@@ -55,7 +55,9 @@ pub struct ProductRow {
     pub formats: Vec<PluginFormat>,
     /// The newest version among its items, if any could be read.
     pub version: Option<String>,
-    /// The weakest identity confidence among its items.
+    /// The best identity confidence among its items: one copy read from
+    /// metadata identifies the product, even if another (e.g. a Windows AAX
+    /// shim with no version resource) only has a file name.
     pub confidence: Confidence,
     /// The user set its vendor (decision #139), on this machine or another.
     pub vendor_set: bool,
@@ -151,7 +153,7 @@ pub fn inventory_of(m: &Manifest) -> Inventory {
                         row.version = Some(v.clone());
                     }
                 }
-                row.confidence = weakest(row.confidence, item.confidence);
+                row.confidence = strongest(row.confidence, item.confidence);
             }
             ItemKind::VendorApp | ItemKind::LicenseTool => apps.push(AppRow {
                 name: product.map_or_else(|| path_label(&item.path), |p| p.name.clone()),
@@ -222,8 +224,8 @@ fn format_rank(f: PluginFormat) -> u8 {
     }
 }
 
-fn weakest(a: Confidence, b: Confidence) -> Confidence {
-    if confidence_rank(a) <= confidence_rank(b) {
+fn strongest(a: Confidence, b: Confidence) -> Confidence {
+    if confidence_rank(a) >= confidence_rank(b) {
         a
     } else {
         b

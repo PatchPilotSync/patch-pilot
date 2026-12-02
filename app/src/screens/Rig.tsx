@@ -650,7 +650,10 @@ function ProductLine({
           ]}
         />
       )}
-      <span className="min-w-0 flex-1 truncate">
+      <span
+        className="min-w-0 flex-1 truncate"
+        title={p.confidence === "low" ? "Known by its file name only: no version info inside the plug-in" : undefined}
+      >
         {p.name}
         {vendor && <span className="ml-2 text-xs text-dim">{vendor}</span>}
       </span>
@@ -661,11 +664,6 @@ function ProductLine({
       >
         Set vendor
       </Button>
-      {p.confidence === "low" && (
-        <span title="Identified from the file name only">
-          <Badge tone="amber">name only</Badge>
-        </span>
-      )}
       {update && (
         <span title={`${update.latest} ${sourceLabel(update.source)}`}>
           <Badge>update</Badge>
