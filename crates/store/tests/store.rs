@@ -82,8 +82,8 @@ fn opening_from_many_threads_at_once_migrates_once() {
             // A database one schema version behind, as an update finds it.
             Store::open(&path).unwrap();
             let conn = rusqlite::Connection::open(&path).unwrap();
-            conn.execute_batch("ALTER TABLE machines DROP COLUMN disks")
-                .unwrap();
+            // Undo the latest migration (0010_vendor_fixes).
+            conn.execute_batch("DROP TABLE vendor_fixes").unwrap();
             conn.pragma_update(None, "user_version", LATEST_VERSION - 1)
                 .unwrap();
         }
@@ -661,6 +661,7 @@ fn bundle_moves_machines_golden_and_profiles_between_stores() {
             profiles_conflicting: vec![],
             ignored_added: 0,
             ignores_changed: 0,
+            vendors_changed: 0,
         }
     );
     assert_eq!(

@@ -27,8 +27,9 @@ const UNKNOWN: &str = "unknown/";
 /// `unknown/<name>` product IDs between them. Returns how many distinct IDs
 /// were renamed.
 pub fn align_products(a: &mut Manifest, b: &mut Manifest) -> usize {
-    let catalog = patchpilot_catalog::current();
-    let canonical = catalog.canonicalize(a) + catalog.canonicalize(b);
+    // With the vendors the user set (decision #141).
+    let canonical =
+        patchpilot_catalog::canonicalize_for_user(a) + patchpilot_catalog::canonicalize_for_user(b);
     // name slug -> known IDs with that name
     let mut known: BTreeMap<String, Vec<ProductId>> = BTreeMap::new();
     for p in a.products.iter().chain(&b.products) {
@@ -384,13 +385,14 @@ mod tests {
             .map(|r| r.0.as_str())
             .filter(|r| !have.contains(r))
             .collect();
-        // Gullfoss and VintageVerb aren't there; "One" fits two plug-ins.
+        // Gullfoss and VintageVerb aren't there (the catalog still names
+        // VintageVerb's vendor, decision #141); "One" fits two plug-ins.
         assert_eq!(
             missing,
             [
                 "unknown/gullfoss-master",
                 "unknown/one",
-                "unknown/valhallavintageverb"
+                "valhalla-dsp/valhallavintageverb"
             ]
         );
         // Installed products keep their IDs.

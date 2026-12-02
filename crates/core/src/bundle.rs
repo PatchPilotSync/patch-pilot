@@ -35,6 +35,10 @@ pub struct Bundle {
     /// what they took back, so every linked machine counts the same.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ignores: Vec<IgnoreEntry>,
+    /// Vendors the user set for plug-ins, and the ones put back to what
+    /// was detected, so fixing one on any machine fixes it on all of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vendors: Vec<VendorFix>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -92,6 +96,21 @@ pub struct IgnoreEntry {
     pub undone: bool,
 }
 
+/// A vendor the user set for a plug-in Patch Pilot couldn't place, or
+/// placed wrongly (decision #141). Applies on every machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct VendorFix {
+    /// The plug-in's product ID as it was listed, e.g. `unknown/rev2mmeditor`.
+    pub product_id: String,
+    /// The vendor's name as the user gave it. Empty: back to the detected one.
+    pub vendor: String,
+    /// The plug-in's name as the user saw it.
+    #[serde(default)]
+    pub label: String,
+    /// Unix seconds UTC. The later change wins.
+    pub at: i64,
+}
+
 impl IgnoreEntry {
     /// Identifies the entry for its machine: the same rules are one entry.
     pub fn key(&self) -> String {
@@ -119,6 +138,7 @@ impl Bundle {
             profiles: Vec::new(),
             ignored: Vec::new(),
             ignores: Vec::new(),
+            vendors: Vec::new(),
         }
     }
 

@@ -57,14 +57,17 @@ pub fn update_alerts(
     elsewhere: &[Elsewhere<'_>],
     catalog: &Catalog,
 ) -> Vec<UpdateAlert> {
+    let fixes = patchpilot_catalog::vendor_fixes();
     let mut here = machine.clone();
     catalog.canonicalize(&mut here);
+    catalog.apply_vendor_fixes(&mut here, &fixes);
     let installed = plugins_by_product(&here);
     let others: Vec<(&UpdateSource, Manifest)> = elsewhere
         .iter()
         .map(|e| {
             let mut m = e.manifest.clone();
             catalog.canonicalize(&mut m);
+            catalog.apply_vendor_fixes(&mut m, &fixes);
             (e.source, m)
         })
         .collect();

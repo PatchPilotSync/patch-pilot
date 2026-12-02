@@ -4,6 +4,16 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
+## 0.4.73 - 2026-12-02
+
+### New
+
+- **Set a plug-in's vendor, once for every machine.** In All plug-ins (This machine, under Advanced), hover a plug-in and click **Set vendor**, or right-click it. Type or pick the vendor and press Enter. The plug-in moves under that vendor here and on every linked machine. Right-click and **Use the detected vendor** puts it back.
+
+### Fixed
+
+- **Fewer plug-ins under "Unknown vendor".** Older Valhalla plug-ins (ValhallaDelay, ValhallaShimmer) now go under Valhalla DSP, T-RackS 5 under IK Multimedia, VISION 4X under Excite Audio, MORPH and MORPH SC under Zynaptiq, and a DynOne3 AAX joins the DynOne3 you already have under Leapwing Audio. Plug-ins like Soundtower's PRO 3 PlugSE also get their vendor and version now. This takes effect on the scan after updating.
+
 ## 0.4.71 - 2026-12-02
 
 ### Improved
