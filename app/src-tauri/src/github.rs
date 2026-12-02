@@ -4,9 +4,10 @@
 //! `patchpilot_local::github::sync`, which keeps the backup folder's copy in
 //! app-data and the repo the same. Backups push after they're made
 //! (backup.rs); keeping files in sync pulls before it looks (autosync.rs),
-//! and every 10 minutes while it's on. Pushes go over Git's own smart HTTP
-//! protocol (thousands of files a request) and a big first pull comes as one
-//! archive, since the REST API's limits stop after a few hundred files.
+//! and every 10 minutes while it's on. Pushes and pulls go over Git's own
+//! smart HTTP protocol (thousands of files a request; a pull asks for just
+//! the files this machine lacks, decision #142), since the REST API's limits
+//! stop after a few hundred files. The REST API lists the repo's folders.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -16,7 +17,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use patchpilot_local::backup::{self, BackupSettings};
 use patchpilot_local::github::{
-    self, GitHubReport, GitHubSettings, Progress, Remote, RemoteFile, RepoRef,
+    self, GitHubReport, GitHubSettings, Listing, Progress, Remote, RepoRef, TreeEntry,
 };
 use reqwest::StatusCode;
 use reqwest::blocking::{Client, RequestBuilder};
@@ -225,6 +226,8 @@ fn sync_blocking(
     let this = this_machine()?;
     let name = machine_name(&this);
     let mut index = github::load_index(dir);
+    let mut cache = github::load_tree_cache(dir);
+    let listed = cache.commit.clone();
     let api = Api::new(&token, settings.login.as_deref(), repo);
     let report = github::sync(
         &api,
@@ -233,6 +236,7 @@ fn sync_blocking(
         &name,
         &mut settings,
         &mut index,
+        &mut cache,
         patchpilot_local::now(),
         progress,
     );
@@ -240,6 +244,9 @@ fn sync_blocking(
     github::save_settings(dir, &settings)?;
     // The index is right for the files read even when the sync stopped.
     github::save_index(dir, &index)?;
+    if cache.commit != listed {
+        github::save_tree_cache(dir, &cache)?;
+    }
     report
 }
 
@@ -582,7 +589,22 @@ fn call(mut req: RequestBuilder, token: &str) -> Result<(StatusCode, Value), Str
             .map_err(|e| format!("Can't reach GitHub: {e}"))?;
         let status = res.status();
         let wait = slow_down(&res);
-        let body = res.json::<Value>().unwrap_or(Value::Null);
+        let bytes = res
+            .bytes()
+            .map_err(|e| format!("The connection to GitHub dropped: {e}"))?;
+        let body = if bytes.is_empty() {
+            Value::Null
+        } else {
+            match serde_json::from_slice::<Value>(&bytes) {
+                Ok(v) => v,
+                // An answer cut off halfway must never read as an empty one
+                // (an empty folder listing would take files away).
+                Err(_) if status.is_success() => {
+                    return Err("GitHub's answer was cut off; trying again shortly.".into());
+                }
+                Err(_) => Value::Null,
+            }
+        };
         match (wait, again) {
             (Some(wait), Some(next)) if tries < 4 && is_rate_limit(status, &body) => {
                 std::thread::sleep(wait);
@@ -687,21 +709,6 @@ impl Api {
         call(self.http.get(url), &self.token)
     }
 
-    fn tree_of(&self, commit: &str) -> Result<String, String> {
-        if let Some(t) = self.trees.lock().ok().and_then(|t| t.get(commit).cloned()) {
-            return Ok(t);
-        }
-        let c = self.ok(self.http.get(self.url(&format!("git/commits/{commit}"))))?;
-        let tree = c["tree"]["sha"]
-            .as_str()
-            .ok_or("GitHub sent a commit without files.")?
-            .to_owned();
-        if let Ok(mut t) = self.trees.lock() {
-            t.insert(commit.to_owned(), tree.clone());
-        }
-        Ok(tree)
-    }
-
     /// A Git request's answer, or what went wrong in words.
     fn git_ok(
         &self,
@@ -753,61 +760,59 @@ impl Remote for Api {
             .ok_or_else(|| "GitHub sent a branch without a commit.".into())
     }
 
-    fn files(&self, commit: &str) -> Result<Vec<RemoteFile>, String> {
-        let tree = self.tree_of(commit)?;
-        let list = |tree: &str, recursive: bool| {
-            let query = if recursive { "?recursive=1" } else { "" };
-            let body = self.ok(self.http.get(self.url(&format!("git/trees/{tree}{query}"))))?;
-            let entries = body["tree"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|e| {
-                    let is_tree = e["type"] == "tree";
-                    let file = e["type"] == "blob"
-                        && matches!(e["mode"].as_str(), Some("100644" | "100755"));
-                    (is_tree || file).then(|| {
-                        Some(github::TreeEntry {
-                            path: e["path"].as_str()?.to_owned(),
-                            id: e["sha"].as_str()?.to_owned(),
-                            is_tree,
-                        })
-                    })?
-                })
-                .collect();
-            Ok((entries, body["truncated"].as_bool() == Some(true)))
-        };
-        github::walk_tree(&list, &tree)
-    }
-
-    fn download(&self, id: &str) -> Result<Vec<u8>, String> {
-        let res = self
-            .http
-            .get(self.url(&format!("git/blobs/{id}")))
-            .bearer_auth(&self.token)
-            .header("Accept", "application/vnd.github.raw+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .send()
-            .map_err(|e| format!("Can't reach GitHub: {e}"))?;
-        let status = res.status();
-        if !status.is_success() {
-            let body = res.json::<Value>().unwrap_or(Value::Null);
-            return Err(api_error(status, &body));
+    fn tree_of(&self, commit: &str) -> Result<String, String> {
+        if let Some(t) = self.trees.lock().ok().and_then(|t| t.get(commit).cloned()) {
+            return Ok(t);
         }
-        res.bytes()
-            .map(|b| b.to_vec())
-            .map_err(|e| format!("Can't reach GitHub: {e}"))
+        let c = self.ok(self.http.get(self.url(&format!("git/commits/{commit}"))))?;
+        let tree = c["tree"]["sha"]
+            .as_str()
+            .ok_or("GitHub sent a commit without files.")?
+            .to_owned();
+        if let Ok(mut t) = self.trees.lock() {
+            t.insert(commit.to_owned(), tree.clone());
+        }
+        Ok(tree)
     }
 
-    fn archive(&self, commit: &str) -> Result<Box<dyn std::io::Read + '_>, String> {
+    fn list(&self, tree: &str, recursive: bool) -> Result<Listing, String> {
+        let query = if recursive { "?recursive=1" } else { "" };
+        let body = self.ok(self.http.get(self.url(&format!("git/trees/{tree}{query}"))))?;
+        let entries = body["tree"]
+            .as_array()
+            .ok_or("GitHub sent a folder listing without its files; trying again shortly.")?
+            .iter()
+            .filter_map(|e| {
+                let is_tree = e["type"] == "tree";
+                let file =
+                    e["type"] == "blob" && matches!(e["mode"].as_str(), Some("100644" | "100755"));
+                (is_tree || file).then(|| {
+                    Some(TreeEntry {
+                        path: e["path"].as_str()?.to_owned(),
+                        id: e["sha"].as_str()?.to_owned(),
+                        is_tree,
+                        size: e["size"].as_u64().unwrap_or(0),
+                    })
+                })?
+            })
+            .collect();
+        Ok((entries, body["truncated"].as_bool() == Some(true)))
+    }
+
+    fn fetch(&self, body: Vec<u8>) -> Result<Vec<u8>, String> {
         let res = self
             .long
-            .get(self.url(&format!("tarball/{commit}")))
-            .bearer_auth(&self.token)
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
+            .post(self.git_url("git-upload-pack"))
+            .basic_auth(&self.login, Some(&self.token))
+            .header("Git-Protocol", "version=2")
+            .header("Content-Type", "application/x-git-upload-pack-request")
+            .header("Accept", "application/x-git-upload-pack-result")
+            .body(body)
             .send();
-        Ok(Box::new(self.git_ok(res)?))
+        self.git_ok(res)?
+            .bytes()
+            .map(|b| b.to_vec())
+            .map_err(|e| format!("The connection to GitHub dropped: {e}"))
     }
 
     fn receive_pack(&self, body: Vec<u8>) -> Result<Vec<u8>, String> {
