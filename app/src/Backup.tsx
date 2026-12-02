@@ -360,9 +360,8 @@ function filesLine(sync: SyncView, where: string, github: string | null, lan: La
       "Looking for your other machines on this network. On each one, pick Home network… under Sync & backup.",
     ];
   if (sources.length === 0)
-    return github
-      ? ["accent", `Next: on your other machine, Use GitHub… with ${github.split("/").pop()}.`]
-      : ["accent", `No other machine's files in ${where} yet. Turn on Keep Files in Sync on your other machine too.`];
+    // What this machine waits for, not a to-do for another machine (#128).
+    return ["accent", `Waiting for your other machine's files to reach ${github ? github.split("/").pop() : where}.`];
   const names = (f: (s: SyncSource) => boolean) => sources.filter(f).map((s) => s.machine_name).join(", ");
   const downloading = sources.reduce((a, s) => a + s.downloading, 0);
   if (downloading > 0)
@@ -596,12 +595,33 @@ function useLanProgress(view: BackupView | null) {
   return progress;
 }
 
+/**
+ * The last backup and sync views, so a screen that opens again shows them at
+ * once while a fresh look runs, instead of "Checking…" (switching tabs
+ * remounts This machine).
+ */
+let lastBackup: BackupView | null = null;
+let lastSync: SyncView | null = null;
+
+/** One backup view at a time: callers while one runs share its answer. */
+let backupInFlight: Promise<BackupView> | null = null;
+function loadBackupView(): Promise<BackupView> {
+  backupInFlight ??= backupView().finally(() => {
+    backupInFlight = null;
+  });
+  return backupInFlight;
+}
+
 /** Whether files are kept in sync, reloaded when that or the backup changes. */
 function useSyncView(onError: (e: string) => void, backup: BackupView | null) {
-  const [view, setView] = useState<SyncView | null>(null);
+  const [view, setViewState] = useState<SyncView | null>(lastSync);
+  const setView = useCallback((v: SyncView) => {
+    lastSync = v;
+    setViewState(v);
+  }, []);
   const load = useCallback(() => {
     syncView().then(setView, (e) => onError(String(e)));
-  }, [onError]);
+  }, [onError, setView]);
   useEffect(() => {
     load();
     const unlisten = onSyncChanged(load);
@@ -679,10 +699,14 @@ export function Conflicts({
 
 /** The backup view, reloaded after each backup. */
 function useBackupView(onError: (e: string) => void) {
-  const [view, setView] = useState<BackupView | null>(null);
+  const [view, setViewState] = useState<BackupView | null>(lastBackup);
+  const setView = useCallback((v: BackupView) => {
+    lastBackup = v;
+    setViewState(v);
+  }, []);
   const load = useCallback(() => {
-    backupView().then(setView, (e) => onError(String(e)));
-  }, [onError]);
+    loadBackupView().then(setView, (e) => onError(String(e)));
+  }, [onError, setView]);
   useEffect(() => {
     load();
     const unlisten = onBackupChanged(load);

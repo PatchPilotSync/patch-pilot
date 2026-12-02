@@ -4,6 +4,13 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
+## 0.4.70 - 2026-12-02
+
+### Fixed
+
+- **This machine no longer sits on "Checking…" when you switch back to it.** It shows the last sync status right away and checks again quietly. Patch Pilot used to re-read every backup's file list each time; it now reads each one once.
+- **"Getting in sync" no longer gives your other machine's to-dos.** It now says what this machine is waiting for.
+
 ## 0.4.69 - 2026-12-02
 
 ### Fixed
