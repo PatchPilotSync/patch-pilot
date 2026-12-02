@@ -860,6 +860,63 @@ pub(crate) fn remove_empty_parents(path: &Path, stop: &Path) {
 
 /// Every machine's backups in `dir`, the machine `this` first.
 pub fn list_backups(dir: &Path, this: &str) -> Vec<BackupSet> {
+    // One listing at a time, so a second caller waits for the first and
+    // then finds every list in the cache instead of reading it again.
+    let mut cache = HEADS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut out: Vec<BackupSet> = Vec::new();
+    for folder in subdirs(dir) {
+        let mut set: Option<BackupSet> = None;
+        for s in stamps(&folder).iter().rev() {
+            let path = folder.join(BACKUPS).join(format!("{s}.json"));
+            let Some(head) = cached_head(&mut cache, &path) else {
+                continue;
+            };
+            seen.insert(path);
+            let set = set.get_or_insert_with(|| BackupSet {
+                folder: folder
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                machine_id: head.machine_id.clone(),
+                machine_name: head.machine_name.clone(),
+                os: head.os,
+                backups: Vec::new(),
+            });
+            set.backups.push(head.info.clone());
+        }
+        out.extend(set);
+    }
+    // Forget lists that are gone, or that belong to another folder.
+    cache.retain(|p, _| seen.contains(p));
+    out.sort_by_key(|s| s.machine_id != this);
+    out
+}
+
+/// What a backup's list says about it, for the list of backups.
+#[derive(Clone)]
+struct ListedHead {
+    machine_id: String,
+    machine_name: String,
+    os: Os,
+    info: BackupInfo,
+}
+
+/// A list's size and change time, which say whether it was read already.
+type Stamp = (u64, Option<std::time::SystemTime>);
+
+/// Backup lists already read, by path. A list is tens of
+/// megabytes and a backup is never changed once written, so reading every
+/// one each time This machine opened took seconds on a machine with a
+/// hundred backups.
+static HEADS: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, (Stamp, ListedHead)>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn cached_head(
+    cache: &mut HashMap<PathBuf, (Stamp, ListedHead)>,
+    path: &Path,
+) -> Option<ListedHead> {
     #[derive(Deserialize)]
     struct Head {
         made_at: i64,
@@ -873,38 +930,27 @@ pub fn list_backups(dir: &Path, this: &str) -> Vec<BackupSet> {
     struct Size {
         size: u64,
     }
-    let mut out: Vec<BackupSet> = Vec::new();
-    for folder in subdirs(dir) {
-        let mut set: Option<BackupSet> = None;
-        for s in stamps(&folder).iter().rev() {
-            let Some(head) = std::fs::read(folder.join(BACKUPS).join(format!("{s}.json")))
-                .ok()
-                .and_then(|b| serde_json::from_slice::<Head>(&b).ok())
-            else {
-                continue;
-            };
-            let set = set.get_or_insert_with(|| BackupSet {
-                folder: folder
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-                machine_id: head.machine_id.clone(),
-                machine_name: head.machine_name.clone(),
-                os: head.os,
-                backups: Vec::new(),
-            });
-            set.backups.push(BackupInfo {
-                stamp: head.stamp,
-                made_at: head.made_at,
-                files: head.files.len(),
-                bytes: head.files.iter().map(|f| f.size).sum(),
-            });
-        }
-        out.extend(set);
+    let meta = std::fs::metadata(path).ok()?;
+    let key: Stamp = (meta.len(), meta.modified().ok());
+    if let Some((_, head)) = cache.get(path).filter(|(k, _)| *k == key) {
+        return Some(head.clone());
     }
-    out.sort_by_key(|s| s.machine_id != this);
-    out
+    let head = std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Head>(&b).ok())?;
+    let listed = ListedHead {
+        machine_id: head.machine_id,
+        machine_name: head.machine_name,
+        os: head.os,
+        info: BackupInfo {
+            stamp: head.stamp,
+            made_at: head.made_at,
+            files: head.files.len(),
+            bytes: head.files.iter().map(|f| f.size).sum(),
+        },
+    };
+    cache.insert(path.to_path_buf(), (key, listed.clone()));
+    Some(listed)
 }
 
 /// The backup `stamp` of the machine in `dir/<folder>`.
@@ -1325,6 +1371,40 @@ mod tests {
         touch(VOCAL, 9_000);
         back_up(&store, "pc", None, &dir, 2_000).unwrap();
         assert_eq!((at(DRUMS), at(VOCAL)), (Some(5_000), Some(9_000)));
+    }
+
+    #[test]
+    fn lists_backups_from_memory_until_a_list_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Patch Pilot Backup");
+        let list = |stamp: &str, files: usize| {
+            let files: Vec<_> = (0..files)
+                .map(|i| serde_json::json!({"rel": format!("f{i}"), "size": 10}))
+                .collect();
+            let body = serde_json::json!({
+                "made_at": 1, "stamp": stamp, "machine_id": "mac", "machine_name": "Mac",
+                "os": "macos", "files": files,
+            });
+            let path = dir.join(format!("Mac/{BACKUPS}/{stamp}.json"));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, body.to_string()).unwrap();
+        };
+        list("2026-12-01 10.00.00", 2);
+        list("2026-12-02 10.00.00", 3);
+        let first = list_backups(&dir, "pc");
+        assert_eq!(first[0].backups.len(), 2);
+        assert_eq!(
+            (first[0].backups[0].files, first[0].backups[0].bytes),
+            (3, 30)
+        );
+        assert_eq!(list_backups(&dir, "pc"), first, "the same from memory");
+
+        // A list rewritten at another size is read again; a gone one goes.
+        list("2026-12-02 10.00.00", 12);
+        std::fs::remove_file(dir.join(format!("Mac/{BACKUPS}/2026-12-01 10.00.00.json"))).unwrap();
+        let after = list_backups(&dir, "pc");
+        assert_eq!(after[0].backups.len(), 1);
+        assert_eq!(after[0].backups[0].files, 12);
     }
 
     #[test]

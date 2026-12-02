@@ -59,7 +59,7 @@ pub struct ProductRow {
     /// metadata identifies the product, even if another (e.g. a Windows AAX
     /// shim with no version resource) only has a file name.
     pub confidence: Confidence,
-    /// The user set its vendor (decision #139), on this machine or another.
+    /// The user set its vendor (decision #140), on this machine or another.
     pub vendor_set: bool,
 }
 
@@ -70,7 +70,7 @@ pub struct AppRow {
     pub version: Option<String>,
 }
 
-/// [`inventory_of`] with the vendors the user set (decision #139).
+/// [`inventory_of`] with the vendors the user set (decision #140).
 pub fn inventory(m: &Manifest) -> Inventory {
     let fixes = patchpilot_catalog::vendor_fixes();
     if fixes.is_empty() {

@@ -130,7 +130,7 @@ export function Rig({
   // Short, and what people look for, so open until closed.
   const drives = useFolders("rig.drives", () => true);
   const [warningsOpen, setWarningsOpen] = useState(false);
-  // "Set vendor" (decision #139): the row being edited, by group and product.
+  // "Set vendor" (decision #140): the row being edited, by group and product.
   const [editing, setEditing] = useState<string | null>(null);
   const [catalogVendors, setCatalogVendors] = useState<string[]>([]);
   useEffect(() => {
@@ -676,7 +676,7 @@ function ProductLine({
 }
 
 /**
- * "Set vendor" on one plug-in (decision #139): type or pick a vendor, Enter
+ * "Set vendor" on one plug-in (decision #140): type or pick a vendor, Enter
  * saves it for every linked machine, Escape leaves it as it was.
  */
 function VendorEditor({

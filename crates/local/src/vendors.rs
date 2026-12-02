@@ -1,4 +1,4 @@
-//! Vendors the user set for plug-ins (decision #139): "Set vendor" on a
+//! Vendors the user set for plug-ins (decision #140): "Set vendor" on a
 //! plug-in in All plug-ins. Kept in the store, travel in sync bundles like
 //! ignores, and apply to every manifest through
 //! [`patchpilot_catalog::canonicalize_for_user`].

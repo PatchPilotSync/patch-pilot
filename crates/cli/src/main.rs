@@ -326,7 +326,7 @@ fn db_path(flag: Option<PathBuf>) -> Result<PathBuf, String> {
 
 fn open_store(path: &Path) -> Result<Store, String> {
     let store = Store::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    // The vendors the user set in the app (decision #139).
+    // The vendors the user set in the app (decision #140).
     patchpilot_local::vendors::load(&store)?;
     Ok(store)
 }

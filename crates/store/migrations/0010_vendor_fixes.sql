@@ -1,4 +1,4 @@
--- Schema v10: vendors the user set for plug-ins (decision #139).
+-- Schema v10: vendors the user set for plug-ins (decision #140).
 --
 -- One row per plug-in, by its product ID as it was listed when the user set
 -- it (`unknown/rev2mmeditor`). An empty vendor means "back to the detected

@@ -99,7 +99,7 @@ pub async fn overview(app: AppHandle) -> Result<Overview, String> {
     load_overview(&store, this.as_deref())
 }
 
-/// "Set vendor" on a plug-in in All plug-ins (decision #139): file the
+/// "Set vendor" on a plug-in in All plug-ins (decision #140): file the
 /// plug-in listed as `id` (named `name`) under `vendor` on every linked
 /// machine, or with an empty `vendor` put back the one Patch Pilot detected.
 #[tauri::command]
@@ -333,7 +333,7 @@ pub(crate) fn db_path() -> Result<PathBuf, String> {
 
 pub(crate) fn open(db: &Path) -> Result<Store, String> {
     let store = Store::open(db).map_err(|e| format!("{}: {e}", db.display()))?;
-    // The vendors the user set, here or on a linked machine (decision #139).
+    // The vendors the user set, here or on a linked machine (decision #140).
     patchpilot_local::vendors::load(&store)?;
     Ok(store)
 }
