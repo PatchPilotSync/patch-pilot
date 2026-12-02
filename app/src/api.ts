@@ -19,6 +19,8 @@ export interface ProductRow {
   formats: PluginFormat[];
   version: string | null;
   confidence: Confidence;
+  /** The user set its vendor ("Set vendor"), here or on a linked machine. */
+  vendor_set: boolean;
 }
 
 export interface VendorGroup {
@@ -84,6 +86,11 @@ export const overview = () => invoke<Overview>("overview");
 export const scanMachine = (name: string | null) =>
   invoke<ScanReport>("scan_machine", { name });
 export const makeGolden = () => invoke<Overview>("make_golden");
+/** File a plug-in under `vendor` on every linked machine; an empty vendor puts back the detected one. */
+export const setPluginVendor = (id: string, name: string, vendor: string) =>
+  invoke<Overview>("set_plugin_vendor", { id, name, vendor });
+/** Vendor names the catalog knows, for "Set vendor" to suggest. */
+export const knownVendors = () => invoke<string[]>("known_vendors");
 
 /** The rescan on the first launch after an update: true when it starts, false when it ends. */
 export const updateScanRunning = () => invoke<boolean>("update_scan_running");

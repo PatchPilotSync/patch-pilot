@@ -325,7 +325,10 @@ fn db_path(flag: Option<PathBuf>) -> Result<PathBuf, String> {
 }
 
 fn open_store(path: &Path) -> Result<Store, String> {
-    Store::open(path).map_err(|e| format!("{}: {e}", path.display()))
+    let store = Store::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // The vendors the user set in the app (decision #141).
+    patchpilot_local::vendors::load(&store)?;
+    Ok(store)
 }
 
 /// Load and align the two sides of a comparison and the profile to use.

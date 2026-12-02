@@ -123,6 +123,8 @@ pub fn run() {
             rig::overview,
             rig::scan_machine,
             rig::make_golden,
+            rig::set_plugin_vendor,
+            rig::known_vendors,
             background::update_scan_running,
             compare::machines,
             compare::compare_machine,

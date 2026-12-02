@@ -94,6 +94,14 @@ that checks, so someone else who can write to the cloud folder or the GitHub
 repo can't slip files onto your machines. Backups made before 0.4.55 aren't
 signed; they're still taken until that machine sends a signed one.
 
+## Settings that follow you
+
+Besides files, linked machines share what you decide in Patch Pilot itself:
+the Primary Rig, ignores, and the vendors you set with **Set vendor** in All
+plug-ins (decision #141). Setting a plug-in's vendor on one machine files it
+under that vendor on all of them; "Use the detected vendor" puts it back
+everywhere.
+
 ## Choosing what syncs
 
 Under Sync & backup, **Choose what syncs** lists each of the kinds above

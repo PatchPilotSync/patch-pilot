@@ -16,8 +16,8 @@ use std::path::Path;
 use patchpilot_core::{
     Bundle, BundleGolden, BundleMachine, Confidence, ContentHash, Disk, GoldenVersion,
     GoldenVersionInfo, IgnoreEntry, IgnoredSuggestion, Item, ItemKind, MachineInfo, Manifest,
-    PathMap, PortablePath, Product, ProfileRule, RuleAction, TargetProfile, golden_machine_id,
-    golden_name,
+    PathMap, PortablePath, Product, ProfileRule, RuleAction, TargetProfile, VendorFix,
+    golden_machine_id, golden_name,
 };
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
@@ -141,6 +141,8 @@ pub struct ImportReport {
     pub ignored_added: usize,
     /// Ignores made or taken back on the other machine and now here too.
     pub ignores_changed: usize,
+    /// Plug-in vendors set (or put back) on the other machine and now here too.
+    pub vendors_changed: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -548,6 +550,7 @@ impl Store {
             .collect();
         bundle.ignored = self.suggestion_decisions()?;
         bundle.ignores = self.ignores()?;
+        bundle.vendors = self.vendor_fixes()?;
         Ok(bundle)
     }
 
@@ -619,6 +622,11 @@ impl Store {
         for e in &bundle.ignores {
             if self.set_ignore(e)? {
                 report.ignores_changed += 1;
+            }
+        }
+        for f in &bundle.vendors {
+            if self.set_vendor_fix(f)? {
+                report.vendors_changed += 1;
             }
         }
         Ok(report)
@@ -847,6 +855,61 @@ impl Store {
                 action: RuleAction::Exclude,
                 matcher,
             })
+            .collect())
+    }
+
+    /// Set (or with an empty vendor, put back) a plug-in's vendor (decision
+    /// #141). The later change wins; false if nothing changed.
+    pub fn set_vendor_fix(&mut self, fix: &VendorFix) -> Result<bool> {
+        let existing: Option<(String, i64)> = self
+            .conn
+            .query_row(
+                "SELECT vendor, at FROM vendor_fixes WHERE product_id = ?1",
+                [&fix.product_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let vendor = fix.vendor.trim();
+        match existing {
+            Some((v, _)) if v == vendor => Ok(false),
+            Some((_, at)) if at > fix.at => Ok(false),
+            // Nothing to put back.
+            None if vendor.is_empty() => Ok(false),
+            _ => {
+                self.conn.execute(
+                    "INSERT INTO vendor_fixes (product_id, vendor, label, at) VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT (product_id) DO UPDATE
+                     SET vendor = excluded.vendor, label = excluded.label, at = excluded.at",
+                    params![fix.product_id, vendor, fix.label, fix.at],
+                )?;
+                Ok(true)
+            }
+        }
+    }
+
+    /// Every vendor fix, put back or not, by product ID.
+    pub fn vendor_fixes(&self) -> Result<Vec<VendorFix>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT product_id, vendor, label, at FROM vendor_fixes ORDER BY product_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(VendorFix {
+                product_id: r.get(0)?,
+                vendor: r.get(1)?,
+                label: r.get(2)?,
+                at: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The vendors in force: product ID -> vendor name.
+    pub fn vendor_map(&self) -> Result<BTreeMap<String, String>> {
+        Ok(self
+            .vendor_fixes()?
+            .into_iter()
+            .filter(|f| !f.vendor.is_empty())
+            .map(|f| (f.product_id, f.vendor))
             .collect())
     }
 

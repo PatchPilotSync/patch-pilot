@@ -4,11 +4,21 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
-## 0.4.73 - 2026-12-02
+## 0.4.74 - 2026-12-02
 
 ### Fixed
 
 - **Syncing through GitHub downloads only what changed.** A Mac or PC that was missing more than 50 files used to download your whole GitHub repo again (several gigabytes, mostly old backup lists), which is why the Mac kept showing thousands of files downloading. Patch Pilot now asks GitHub for exactly the files this machine doesn't have, looks only in folders that changed since the last sync, and does nothing at all when nothing changed. A GitHub answer that was cut off can no longer make Patch Pilot think files were removed and fetch them all again.
+
+## 0.4.73 - 2026-12-02
+
+### New
+
+- **Set a plug-in's vendor, once for every machine.** In All plug-ins (This machine, under Advanced), hover a plug-in and click **Set vendor**, or right-click it. Type or pick the vendor and press Enter. The plug-in moves under that vendor here and on every linked machine. Right-click and **Use the detected vendor** puts it back.
+
+### Fixed
+
+- **Fewer plug-ins under "Unknown vendor".** Older Valhalla plug-ins (ValhallaDelay, ValhallaShimmer) now go under Valhalla DSP, T-RackS 5 under IK Multimedia, VISION 4X under Excite Audio, MORPH and MORPH SC under Zynaptiq, and a DynOne3 AAX joins the DynOne3 you already have under Leapwing Audio. Plug-ins like Soundtower's PRO 3 PlugSE also get their vendor and version now. This takes effect on the scan after updating.
 
 ## 0.4.71 - 2026-12-02
 

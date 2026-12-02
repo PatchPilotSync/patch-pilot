@@ -117,11 +117,13 @@ pub fn read_vst3(path: &Path) -> Vst3Info {
 
 fn apply_pe(info: &mut Vst3Info, binary: &Path) {
     match read_pe_version(binary) {
+        // A copy-protection wrapper's resource names the wrapper, not the plug-in.
+        Ok(pe) if pe.is_wrapper() => info.arch = pe.arch,
         Ok(pe) => {
             if let Some(name) = &pe.product_name {
                 info.name = name.clone();
             }
-            info.vendor = pe.company_name.clone().or(info.vendor.take());
+            info.vendor = pe.vendor().or(info.vendor.take());
             info.version = pe.version().map(str::to_owned).or(info.version.take());
             info.arch = pe.arch;
             info.source = Vst3Source::PeResource;
