@@ -58,7 +58,6 @@ import {
   Chevron,
   ContextMenu,
   Folder,
-  FolderControls,
   FolderTree,
   Glyph,
   inputClass,
@@ -67,9 +66,9 @@ import {
   Loading,
   Notice,
   Panel,
-  Pill,
   ScoreBar,
   scoreColor,
+  scoreTone,
   Tile,
   timeAgo,
   TONE_TINT,
@@ -121,7 +120,7 @@ function kindGlyph(r: ComparisonRow): GlyphName {
   return kind[r.kind] ?? "knob";
 }
 
-/** States whose folder starts open in the diff: the ones that need work. */
+/** States that need work: their rows can be ignored. */
 const OPEN_STATES: ParityState[] = ["missing", "incomplete", "outdated", "modified", "version_unknown"];
 
 /** Rows in a state folder above this many are split into vendor folders. */
@@ -589,40 +588,63 @@ function MachineItem({
   );
 }
 
-/** What the score lost to, in points off 100. Reasons worth under a point fold into one line. */
-function ReasonList({
+/**
+ * What the score lost to, in points off 100 (decision #134): one line naming
+ * the biggest reason, which opens to every reason on its own row, biggest first.
+ */
+function ScoreWhy({
   score,
   reasons,
   since,
 }: {
   score: number;
   reasons: Reason[];
-  /** On the Primary machine: the version saved from it, which the reasons are changes since. */
-  since?: number;
+  /** On the Primary machine, where the reasons are changes made since its version was saved: "here" / "on Studio PC". */
+  since?: string;
 }) {
-  const big = reasons.filter((r) => Math.round(r.points) >= 1);
-  const small = reasons.filter((r) => Math.round(r.points) < 1);
+  const [open, setOpen] = useState(false);
+  const sorted = useMemo(() => [...reasons].sort((a, b) => b.points - a.points), [reasons]);
+  const rest = sorted.length - 1;
   return (
-    <div className="flex flex-col gap-0.5 text-xs text-dim">
-      <p className="text-[11px]" title="Each item weighs by kind; anything a template needs counts three times as much.">
-        {since === undefined ? `Why ${score}, not 100` : `Changed here since the Primary Rig was saved, so ${score}, not 100`}
-      </p>
-      <ul className="flex flex-wrap gap-x-3 gap-y-0.5">
-        {big.map((r) => {
+    <Notice
+      tone={scoreTone(score)}
+      icon="info"
+      text={
+        <>
+          Why {score}, not 100
+          <span className="ml-2 text-dim">
+            {sorted[0].text}
+            {rest > 0 && ` and ${rest} smaller thing${rest === 1 ? "" : "s"}`}
+          </span>
+        </>
+      }
+      open={open}
+      onToggle={() => setOpen(!open)}
+    >
+      <ul className="flex flex-col gap-1">
+        {sorted.map((r) => {
           const n = Math.round(r.points);
           return (
-            <li key={r.text}>
-              {r.text} <span className="tabular-nums text-fg">−{n} point{n === 1 ? "" : "s"}</span>
+            <li key={r.text} className="flex items-baseline gap-3">
+              <span className="min-w-0 flex-1 truncate" title={r.text}>
+                {r.text}
+              </span>
+              {n >= 1 ? (
+                <span className="shrink-0 tabular-nums">
+                  −{n} point{n === 1 ? "" : "s"}
+                </span>
+              ) : (
+                <span className="shrink-0 text-dim">under a point</span>
+              )}
             </li>
           );
         })}
       </ul>
-      {small.length > 0 && (
-        <p>
-          Under a point each: {small.map((r) => r.text).join(", ")}
-        </p>
-      )}
-    </div>
+      <p className="text-[11px] text-dim">
+        {since && `All of it changed ${since} since the Primary Rig was saved. `}
+        Each item weighs by kind. Anything a template needs counts three times as much.
+      </p>
+    </Notice>
   );
 }
 
@@ -714,18 +736,12 @@ function Diff({
     run: (label, rs) => ignoreRules(label, rowRules(rs)),
     rules: ignoreRules,
   };
-  const [states, setStates] = useState<Set<ParityState>>(new Set());
   const [vendor, setVendor] = useState("");
   const [format, setFormat] = useState<PluginFormat | "">("");
-  const [showParity, setShowParity] = useState(false);
-  // Problems start open; the rest (In parity, Not in Primary, ...) start folded.
-  const folders = useFolders("compare", (id) => !id.includes("/") && OPEN_STATES.includes(id as ParityState));
+  const [filtering, setFiltering] = useState(false);
+  // Every group starts folded (decision #134): the counts say where to look.
+  const folders = useFolders("compare");
 
-  const counts = useMemo(() => {
-    const n = new Map<ParityState, number>();
-    for (const r of c.rows) n.set(r.state, (n.get(r.state) ?? 0) + 1);
-    return n;
-  }, [c]);
   const vendors = useMemo(() => [...new Set(c.rows.map((r) => r.vendor).filter(Boolean))].sort(), [c]);
   const formats = useMemo(
     () => [...new Set(c.rows.flatMap((r) => [...r.golden_items, ...r.machine_items].map((i) => i.format)))]
@@ -733,21 +749,21 @@ function Diff({
     [c],
   );
 
-  const rows = c.rows.filter(
-    (r) =>
-      (states.size ? states.has(r.state) : showParity || r.state !== "in_parity") &&
-      (!vendor || r.vendor === vendor) &&
-      (!format || [...r.golden_items, ...r.machine_items].some((i) => i.format === format)),
-  );
-  const shownStates = STATE_ORDER.filter((s) => rows.some((r) => r.state === s));
-  const filtered = states.size > 0 || vendor !== "" || format !== "";
-  const toggle = (s: ParityState) =>
-    setStates((prev) => {
-      const next = new Set(prev);
-      if (next.has(s)) next.delete(s);
-      else next.add(s);
-      return next;
-    });
+  const filtered = vendor !== "" || format !== "";
+  // The rows that pass the filters, by state.
+  const byState = useMemo(() => {
+    const by = new Map<ParityState, ComparisonRow[]>();
+    for (const r of c.rows) {
+      if (vendor && r.vendor !== vendor) continue;
+      if (format && ![...r.golden_items, ...r.machine_items].some((i) => i.format === format)) continue;
+      const list = by.get(r.state);
+      if (list) list.push(r);
+      else by.set(r.state, [r]);
+    }
+    return by;
+  }, [c, vendor, format]);
+  const shownStates = STATE_ORDER.filter((s) => byState.has(s));
+  const anyOpen = shownStates.some((s) => folders.isOpen(s));
   const hasWork = c.rows.some((r) => ["missing", "incomplete", "outdated"].includes(r.state));
   // Anything a new Primary Rig version from this machine would change.
   const changed = c.rows.some((r) => r.state !== "in_parity" && r.state !== "not_applicable");
@@ -803,8 +819,8 @@ function Diff({
       {/* The score and what it lost to, then one line each for what can be done about it, as on This machine. */}
       <Panel divided className="mx-3 mt-3">
         {c.reasons.length > 0 ? (
-          <div className="flex flex-col gap-1.5 px-3 py-2.5">
-            <div className="flex h-1.5 overflow-hidden rounded-full bg-track" aria-hidden="true">
+          <div className="flex flex-col gap-1 p-1">
+            <div className="mx-2 mt-2 flex h-1.5 overflow-hidden rounded-full bg-track" aria-hidden="true">
               <span className="bg-ok" style={{ width: `${c.score}%` }} />
               {c.reasons.map((r, i) => (
                 <span
@@ -814,11 +830,7 @@ function Diff({
                 />
               ))}
             </div>
-            <ReasonList
-              score={c.score}
-              reasons={c.reasons}
-              since={machine.golden_source ? data.golden_version : undefined}
-            />
+            <ScoreWhy score={c.score} reasons={c.reasons} since={machine.golden_source ? here : undefined} />
           </div>
         ) : (
           <div className="p-1">
@@ -920,160 +932,190 @@ function Diff({
         </div>
       </Panel>
 
-      {/* Filters by state, then the rest of the filters with the folders' controls, so neither row wraps. */}
+      {/* Every row, in one folded group per state. The counts live on the groups, so nothing above repeats them. */}
       <Panel divided className="mx-3 mt-3">
-        <div className="flex flex-col gap-1 px-2 py-1.5">
-          <div className="flex flex-wrap items-center gap-0.5">
-            {STATE_ORDER.filter((s) => s !== "in_parity" && counts.get(s)).map((s) => (
-              <Pill key={s} active={states.has(s)} onClick={() => toggle(s)}>
-                {stateLabel(s, machine)}{" "}
-                <span className="tabular-nums opacity-70">{counts.get(s)}</span>
-              </Pill>
-            ))}
-          </div>
-          <div className="flex items-center gap-1.5 pl-1">
-            {!states.size && counts.get("in_parity") ? (
-              <label className="mr-1.5 flex shrink-0 items-center gap-1.5 text-xs text-dim">
-                <input
-                  type="checkbox"
-                  className="accent-accent"
-                  checked={showParity}
-                  onChange={(e) => setShowParity(e.target.checked)}
-                />
-                {STATE_LABEL.in_parity} <span className="tabular-nums opacity-70">{counts.get("in_parity") ?? 0}</span>
-              </label>
-            ) : null}
-            <select
-              value={vendor}
-              onChange={(e) => setVendor(e.target.value)}
-              aria-label="Vendor"
-              className={`h-6 max-w-32 ${inputClass}`}
+        <div className="flex flex-col gap-1.5 py-1.5 pl-4 pr-2">
+          <div className="flex items-center gap-1">
+            <Label className="min-w-0 flex-1 truncate">Item by item</Label>
+            <Button
+              variant={filtered ? "link" : "quiet"}
+              className="h-6 shrink-0 gap-1.5 px-2"
+              aria-expanded={filtering}
+              onClick={() => setFiltering(!filtering)}
             >
-              <option value="">All vendors</option>
-              {vendors.map((v) => (
-                <option key={v}>{v}</option>
-              ))}
-            </select>
-            <select
-              value={format}
-              onChange={(e) => setFormat(e.target.value as PluginFormat | "")}
-              aria-label="Format"
-              className={`h-6 ${inputClass}`}
-            >
-              <option value="">All formats</option>
-              {formats.map((f) => (
-                <option key={f} value={f}>
-                  {FORMAT_LABEL[f]}
-                </option>
-              ))}
-            </select>
-            <span className="flex-1" />
-            <FolderControls ids={shownStates.map((st) => st as string)} folders={folders} className="shrink-0" />
+              <Glyph name="sliders" size={12} />
+              {filtered ? `Filter: ${[vendor, format && FORMAT_LABEL[format]].filter(Boolean).join(", ")}` : "Filter"}
+            </Button>
+            {shownStates.length > 1 && (
+              <Button
+                variant="quiet"
+                className="h-6 shrink-0 px-2"
+                onClick={() => folders.setAll(shownStates, !anyOpen)}
+              >
+                {anyOpen ? "Collapse all" : "Expand all"}
+              </Button>
+            )}
           </div>
+          {filtering && (
+            <div className="flex items-center gap-1.5 pb-1">
+              <select
+                value={vendor}
+                onChange={(e) => setVendor(e.target.value)}
+                aria-label="Vendor"
+                className={`h-6 max-w-40 ${inputClass}`}
+              >
+                <option value="">All vendors</option>
+                {vendors.map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </select>
+              <select
+                value={format}
+                onChange={(e) => setFormat(e.target.value as PluginFormat | "")}
+                aria-label="Format"
+                className={`h-6 ${inputClass}`}
+              >
+                <option value="">All formats</option>
+                {formats.map((f) => (
+                  <option key={f} value={f}>
+                    {FORMAT_LABEL[f]}
+                  </option>
+                ))}
+              </select>
+              {filtered && (
+                <Button
+                  variant="quiet"
+                  className="h-6 px-2"
+                  onClick={() => {
+                    setVendor("");
+                    setFormat("");
+                  }}
+                >
+                  Clear
+                </Button>
+              )}
+            </div>
+          )}
         </div>
 
-        {shownStates.map((s) => {
-          const all = rows.filter((r) => r.state === s);
-          // A folded section builds nothing: "Not in Primary Rig yet" can hold ten thousand rows.
-          const shown = filtered || folders.isOpen(s);
-          const subs = shown ? subGroups(all) : null;
-          const [glyph, tone] = STATE_TILE[s];
-          return (
-            <Folder
-              key={s}
-              title={<span title={stateHint(s, machine, data.golden_version)}>{stateLabel(s, machine)}</span>}
-              count={all.length}
-              icon={<Tile name={glyph} tone={tone} />}
-              className="pl-3 pr-4"
-              open={filtered || folders.isOpen(s)}
-              onToggle={() => folders.toggle(s)}
-            >
-              <div className="pb-1">
-                {!shown ? null : subs ? (
-                  subs.map(([name, rs]) => {
-                    const id = `${s}/${name}`;
-                    return (
-                      <Folder
-                        key={id}
-                        title={name}
-                        count={rs.length}
-                        className="pr-3"
-                        indent={60}
-                        open={folders.isOpen(id)}
-                        onToggle={() => folders.toggle(id)}
-                        actions={
-                          <>
-                            <IgnoreFolder label={name === REAPER_FILES ? "Reaper files" : name} rows={rs} ignore={ignore} />
-                            {name === REAPER_FILES && <BringButton rows={rs} bring={bring} />}
-                          </>
-                        }
-                      >
-                        {!folders.isOpen(id) ? null : name === REAPER_FILES ? (
-                          <FolderTree
-                            node={buildTree(rs, reaperDirs, id)}
-                            folders={folders}
-                            indent={76}
-                            actions={(node) => (
-                              <>
-                                <IgnoreFolder label={node.name} rows={treeItems(node)} ignore={ignore} />
-                                <BringButton rows={treeItems(node)} bring={bring} />
-                              </>
-                            )}
-                            renderItems={(items, indent) => (
-                              <ul>
-                                {items.map((r) => (
-                                  <DiffRow
-                                    key={r.product_id}
-                                    r={r}
-                                    label={reaperFileLabel(r.name)}
-                                    pad={indent}
-                                    selected={selected}
-                                    onSelect={onSelect}
-                                    showVendor={false}
-                                    ignore={ignore}
-                                  />
-                                ))}
-                              </ul>
-                            )}
-                          />
-                        ) : (
-                          <ul>
-                            {rs.map((r) => (
-                              <DiffRow
-                                key={r.product_id}
-                                r={r}
-                                pad={76}
-                                selected={selected}
-                                onSelect={onSelect}
-                                showVendor={false}
-                                ignore={ignore}
-                              />
-                            ))}
-                          </ul>
-                        )}
-                      </Folder>
-                    );
-                  })
-                ) : (
-                  <ul>
-                    {all.map((r) => (
-                      <DiffRow
-                        key={r.product_id}
-                        r={r}
-                        pad={64}
-                        selected={selected}
-                        onSelect={onSelect}
-                        showVendor
-                        ignore={ignore}
-                      />
-                    ))}
-                  </ul>
-                )}
+        {/* What needs work first, apart from what's only different. */}
+        {(
+          [
+            ["Needs a look", shownStates.filter((s) => OPEN_STATES.includes(s))],
+            ["Fine as they are", shownStates.filter((s) => !OPEN_STATES.includes(s))],
+          ] as const
+        ).map(
+          ([heading, group]) =>
+            group.length > 0 && (
+              <div key={heading}>
+                <Label className="px-4 pb-0.5 pt-2">{heading}</Label>
+                <div className="divide-y divide-line">
+                  {group.map((s) => {
+                const all = byState.get(s) ?? [];
+                // A folded section builds nothing: "Not in Primary Rig yet" can hold ten thousand rows.
+                const shown = filtered || folders.isOpen(s);
+                const subs = shown ? subGroups(all) : null;
+                const [glyph, tone] = STATE_TILE[s];
+                return (
+                  <Folder
+                    key={s}
+                    title={<span title={stateHint(s, machine, data.golden_version)}>{stateLabel(s, machine)}</span>}
+                    count={all.length}
+                    icon={<Tile name={glyph} tone={tone} />}
+                    className="pl-3 pr-4"
+                    open={filtered || folders.isOpen(s)}
+                    onToggle={() => folders.toggle(s)}
+                  >
+                    <div className="pb-1">
+                      {!shown ? null : subs ? (
+                        subs.map(([name, rs]) => {
+                          const id = `${s}/${name}`;
+                          return (
+                            <Folder
+                              key={id}
+                              title={name}
+                              count={rs.length}
+                              className="pr-3"
+                              indent={60}
+                              open={folders.isOpen(id)}
+                              onToggle={() => folders.toggle(id)}
+                              actions={
+                                <>
+                                  <IgnoreFolder label={name === REAPER_FILES ? "Reaper files" : name} rows={rs} ignore={ignore} />
+                                  {name === REAPER_FILES && <BringButton rows={rs} bring={bring} />}
+                                </>
+                              }
+                            >
+                              {!folders.isOpen(id) ? null : name === REAPER_FILES ? (
+                                <FolderTree
+                                  node={buildTree(rs, reaperDirs, id)}
+                                  folders={folders}
+                                  indent={76}
+                                  actions={(node) => (
+                                    <>
+                                      <IgnoreFolder label={node.name} rows={treeItems(node)} ignore={ignore} />
+                                      <BringButton rows={treeItems(node)} bring={bring} />
+                                    </>
+                                  )}
+                                  renderItems={(items, indent) => (
+                                    <ul>
+                                      {items.map((r) => (
+                                        <DiffRow
+                                          key={r.product_id}
+                                          r={r}
+                                          label={reaperFileLabel(r.name)}
+                                          pad={indent}
+                                          selected={selected}
+                                          onSelect={onSelect}
+                                          showVendor={false}
+                                          ignore={ignore}
+                                        />
+                                      ))}
+                                    </ul>
+                                  )}
+                                />
+                              ) : (
+                                <ul>
+                                  {rs.map((r) => (
+                                    <DiffRow
+                                      key={r.product_id}
+                                      r={r}
+                                      pad={76}
+                                      selected={selected}
+                                      onSelect={onSelect}
+                                      showVendor={false}
+                                      ignore={ignore}
+                                    />
+                                  ))}
+                                </ul>
+                              )}
+                            </Folder>
+                          );
+                        })
+                      ) : (
+                        <ul>
+                          {all.map((r) => (
+                            <DiffRow
+                              key={r.product_id}
+                              r={r}
+                              pad={64}
+                              selected={selected}
+                              onSelect={onSelect}
+                              showVendor
+                              ignore={ignore}
+                            />
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </Folder>
+                );
+              })}
+                </div>
               </div>
-            </Folder>
-          );
-        })}
-        {!rows.length && (states.size > 0 || vendor || format) && (
+            ),
+        )}
+        {!shownStates.length && filtered && (
           <p className="px-4 py-2.5 text-xs text-dim">Nothing to show with these filters.</p>
         )}
       </Panel>

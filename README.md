@@ -51,7 +51,7 @@ You know the moment: you open a project on the laptop and half the chain is red 
 
 | Your rig | Compare with the Primary Rig | Get Up To Speed |
 | --- | --- | --- |
-| ![This machine at a glance: everything's in sync, with the details under Advanced](docs/screenshots/rig.png) | ![Travel Laptop scores 62 against the Primary Rig, with the points each reason costs](docs/screenshots/compare.png) | ![Checklist to bring Travel Laptop back to parity](docs/screenshots/up-to-speed.png) |
+| ![This machine at a glance: everything's in sync, with the details under Advanced](docs/screenshots/rig.png) | ![Travel Laptop scores 62 against the Primary Rig, with why and what differs in folded groups](docs/screenshots/compare.png) | ![Checklist to bring Travel Laptop back to parity](docs/screenshots/up-to-speed.png) |
 
 ## How syncing works
 
