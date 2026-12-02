@@ -101,7 +101,11 @@ export function Vault({
         <Button variant="quiet" onClick={() => vaultReveal().catch((e) => onError(String(e)))}>
           Open folder
         </Button>
-        <Button variant="quiet" onClick={() => setChanging(true)}>
+        <Button
+          variant="quiet"
+          onClick={() => setChanging(true)}
+          title="Keep the vault somewhere else, such as an external drive or a cloud folder every machine can reach."
+        >
           Change folder
         </Button>
       </header>
@@ -244,7 +248,13 @@ function Entries({ entries, onError }: { entries: VaultEntry[]; onError: (e: str
                 className="pl-3 pr-4"
                 open={folders.isOpen(vendor)}
                 onToggle={() => folders.toggle(vendor)}
-                badges={missing > 0 && <Badge tone="amber">{missing} file{missing === 1 ? "" : "s"} missing</Badge>}
+                badges={
+                  missing > 0 && (
+                    <Badge tone="amber" title="Listed in the vault, but the installer file is no longer in the vault folder.">
+                      {missing} file{missing === 1 ? "" : "s"} missing
+                    </Badge>
+                  )
+                }
               >
                 <ul className="pb-1">
                   {rows.map((e) => (
@@ -253,9 +263,13 @@ function Entries({ entries, onError }: { entries: VaultEntry[]; onError: (e: str
                         {e.product}
                         {e.version && <span className="ml-2 font-mono text-[11px] text-dim">{e.version}</span>}
                       </span>
-                      {e.missing && <Badge tone="amber">file missing</Badge>}
+                      {e.missing && (
+                        <Badge tone="amber" title="The vault lists this installer, but its file is no longer in the vault folder. Download it again and drop it in.">
+                          file missing
+                        </Badge>
+                      )}
                       {!e.signer && !e.source_name.toLowerCase().endsWith(".zip") && (
-                        <span title="The OS found no signature on this installer">
+                        <span title="Most vendors sign their installers so the system can tell who made them and that nothing changed them. This one has no signature, so be sure where it came from before running it.">
                           <Badge>unsigned</Badge>
                         </span>
                       )}

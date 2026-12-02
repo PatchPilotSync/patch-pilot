@@ -22,10 +22,22 @@ export function Button({
   );
 }
 
-export function Badge({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "amber" }) {
+export function Badge({
+  children,
+  tone = "neutral",
+  title,
+}: {
+  children: ReactNode;
+  tone?: "neutral" | "amber";
+  /** What the tag means, shown on hover. */
+  title?: string;
+}) {
   const look = tone === "amber" ? "bg-warn/15 text-warn" : "bg-sel text-dim";
   return (
-    <span className={`inline-flex shrink-0 items-center rounded px-1.5 py-px text-[11px] font-medium ${look}`}>
+    <span
+      title={title}
+      className={`inline-flex shrink-0 items-center rounded px-1.5 py-px text-[11px] font-medium ${look}`}
+    >
       {children}
     </span>
   );
@@ -458,10 +470,13 @@ export function Folder({
   onToggle,
   className = "px-4",
   indent,
+  hint,
   children,
 }: {
   title: ReactNode;
   count: number;
+  /** What the group holds, in a sentence or two, shown on hovering anywhere on its header. */
+  hint?: string;
   badges?: ReactNode;
   /** Buttons or a checkbox at the header's end, outside the toggle. */
   actions?: ReactNode;
@@ -480,6 +495,7 @@ export function Folder({
       <div
         className={`group flex ${icon ? "h-9" : "h-7"} w-full items-center gap-1.5 hover:bg-sel/60 ${className}`}
         style={indent === undefined ? undefined : { paddingLeft: indent }}
+        title={hint}
       >
         <button
           onClick={onToggle}

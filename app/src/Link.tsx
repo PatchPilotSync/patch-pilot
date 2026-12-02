@@ -16,7 +16,16 @@ export function SyncBadge({ status, onClick }: { status: SyncStatus | null; onCl
       ? ["bg-ok", "Machines linked"]
       : ["bg-warn", "Link offline"];
   return (
-    <NavTab onClick={onClick} title={status?.linked && !status.online && status.error ? status.error : undefined}>
+    <NavTab
+      onClick={onClick}
+      title={
+        !status?.linked
+          ? "Link your other machines with a short code, so they can be compared and keep files in sync."
+          : status.online
+            ? "This machine is linked with your others and connected. Click to link another, or unlink."
+            : (status.error ?? "This machine is linked, but can't reach the others right now. It catches up when the connection is back.")
+      }
+    >
       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
       {label}
     </NavTab>

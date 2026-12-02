@@ -63,7 +63,7 @@ const STEPS: Step[] = [
   },
   {
     title: "Compare and the parity score",
-    body: "Compare shows what each machine lacks next to the Primary Rig. Under the score, “Why 87, not 100” lists each reason with the points it costs.",
+    body: "Compare shows what each machine lacks next to the Primary Rig. Under the score, “Why 87, not 100” lists each reason with the points it costs. Rest the pointer on a group, tag or number anywhere in the app for what it means.",
     art: <CompareArt />,
   },
   {

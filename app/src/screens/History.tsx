@@ -239,9 +239,16 @@ function ScanRow({
         sub={`Scan · ${time(e.at)}`}
         right={
           e.latest ? (
-            <span className="text-xs text-dim">Now</span>
+            <span className="text-xs text-dim" title="The latest scan: this is how the machine is now.">
+              Now
+            </span>
           ) : (
-            <Button variant="quiet" disabled={busy} onClick={onGoBack} title="See what going back to this scan takes">
+            <Button
+              variant="quiet"
+              disabled={busy}
+              onClick={onGoBack}
+              title="Shows what it would take to get this machine back to how it was at this scan. Files Patch Pilot changed can be put back exactly; plug-ins are listed for you to reinstall or remove yourself. Nothing happens until you confirm."
+            >
               Go back…
             </Button>
           )
@@ -363,9 +370,14 @@ function FilesRow({
         sub={`${where} · ${time(e.at)}`}
         right={
           e.undone ? (
-            <Badge>Undone</Badge>
+            <Badge title="This change was undone: the files are back as they were before it.">Undone</Badge>
           ) : (
-            <Button variant="quiet" disabled={busy || open !== null} onClick={onUndo}>
+            <Button
+              variant="quiet"
+              disabled={busy || open !== null}
+              onClick={onUndo}
+              title="Puts these files back exactly as they were before this change. You see the list first."
+            >
               Undo
             </Button>
           )
@@ -438,9 +450,18 @@ function FileList({ files }: { files: FilePreview[] }) {
             <span className="ml-2 text-dim">{f.folder}</span>
           </span>
           {f.missing_backup ? (
-            <span className="text-bad">saved copy missing</span>
+            <span
+              className="text-bad"
+              title="The copy Patch Pilot saved before this change is gone from its data folder, so this file can't be put back."
+            >
+              saved copy missing
+            </span>
           ) : (
-            f.changed_since && <Badge tone="amber">edited since</Badge>
+            f.changed_since && (
+              <Badge tone="amber" title="This file was changed again after Patch Pilot's change. Undo would replace that newer edit, which is saved first.">
+                edited since
+              </Badge>
+            )
           )}
         </li>
       ))}

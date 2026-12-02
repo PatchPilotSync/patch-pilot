@@ -785,6 +785,16 @@ export const settleConflict = (c: SyncConflict, theirs: boolean) =>
   invoke<SyncView>("settle_conflict", { root: c.root, rel: c.rel, machineId: c.machine_id, theirs });
 export const onSyncChanged = (f: () => void): Promise<UnlistenFn> => listen("sync-changed", f);
 
+/** What each plug-in format is, for hover hints. */
+export const FORMAT_HINT: Record<PluginFormat, string> = {
+  vst3: "VST3: today's standard plug-in format, used by most DAWs on Windows and Mac.",
+  au: "AU (Audio Units): Apple's plug-in format. Mac only; Logic needs it, and Ableton and Reaper can use it.",
+  clap: "CLAP: a newer open plug-in format. Reaper and Bitwig load it.",
+  aax: "AAX: the plug-in format Pro Tools uses.",
+  vst2: "VST2: the older VST format. Many plug-ins still ship it, and Reaper and Ableton still load it.",
+  jsfx: "JSFX: Reaper's own small effects, written as scripts. They only work in Reaper.",
+};
+
 export const STATE_LABEL: Record<ParityState, string> = {
   missing: "Missing",
   incomplete: "Incomplete",
@@ -797,16 +807,23 @@ export const STATE_LABEL: Record<ParityState, string> = {
   in_parity: "In parity",
 };
 
+/** What each group in Compare means, in a sentence or two, for its hover hint. */
 export const STATE_HINT: Record<ParityState, string> = {
-  missing: "In the Primary Rig but not on this machine.",
-  incomplete: "Installed, but some formats the Primary Rig has are missing.",
-  outdated: "Older than the Primary Rig's version.",
-  modified: "Same version, but the file's content differs from the Primary Rig.",
-  version_unknown: "The versions differ in a way we can't order.",
-  newer_than_golden: "Newer than the Primary Rig. Consider updating the Primary Rig.",
-  extra: "On this machine but not in the Primary Rig. Doesn't affect the score.",
-  not_applicable: "The Primary Rig's formats of this product don't exist on this OS.",
-  in_parity: "Matches the Primary Rig.",
+  missing: "The Primary Rig has this, but it wasn't found on this machine. Install it or bring it over, or Ignore it if this machine doesn't need it. Lowers the score.",
+  incomplete:
+    "Installed, but not in every plug-in format the Primary Rig has (for example VST3 is here but AAX isn't). Lowers the score.",
+  outdated: "An older version than the Primary Rig's. Update it to match. Lowers the score.",
+  modified:
+    "Same file, different contents: it was edited on one machine and not the other. Bring over the Primary Rig's copy, or keep this one.",
+  version_unknown:
+    "The two version numbers are different, but Patch Pilot can't tell which is newer. Worth a look by eye.",
+  newer_than_golden:
+    "This machine has a newer version than the Primary Rig. Nothing to fix here; the Primary Rig is the one that's behind.",
+  extra:
+    "On this machine but not in the Primary Rig: something only this machine has. Nothing is wrong and the score isn't lowered. It can be suggested for the Primary Rig.",
+  not_applicable:
+    "The Primary Rig has this only in a form that doesn't exist for this machine's operating system (for example Audio Units on Windows). Not counted.",
+  in_parity: "Matches the Primary Rig: same item, same version, same contents.",
 };
 
 export const PHASE_LABEL: Record<Phase, string> = {

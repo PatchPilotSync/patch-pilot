@@ -104,7 +104,11 @@ export function Settings({
         <FilesGuide where="settings" />
       </Section>
 
-      <Section title="What syncs" icon="copies">
+      <Section
+        title="What syncs"
+        icon="copies"
+        tip="Only small files you made yourself sync: templates, scripts, presets and settings. Plug-ins, licensed software and sample libraries are never copied between machines."
+      >
         {syncing === false && (
           <p className="mb-1.5 text-[11px] text-dim">
             Keeping files in sync is off on this machine, so nothing syncs yet. These choices apply once it's on.
@@ -112,7 +116,12 @@ export function Settings({
         )}
         <SyncChoices onError={onError} listed />
         <div className="mt-2 flex flex-col gap-1 border-t border-line pt-2">
-          <span className="text-xs">When a file changed on two machines</span>
+          <span
+            className="text-xs"
+            title="For example a template edited on the laptop and on the studio machine before they synced. Patch Pilot never makes 'conflict copy' files: one copy is kept, by this rule, and the other is saved in History."
+          >
+            When a file changed on two machines
+          </span>
           <div className="flex min-w-0 items-center gap-3">
             <Segmented<AppPrefs["both_changed"]>
               value={prefs.both_changed}
@@ -134,6 +143,7 @@ export function Settings({
             onChange={(on) => savePrefs({ send_big_files: on })}
             label="Send big files other machines need on their own"
             hint="Through your cloud folder, up to 2 GB at a time."
+            tip="Files over 2 MB are too big for the direct link between machines, so they travel through your cloud folder (Dropbox, OneDrive...). On: this machine sends them without asking. Off: it asks first."
           />
         </div>
       </Section>
@@ -157,7 +167,7 @@ export function Settings({
             onChange={(t) => save(setTheme(t), { theme: t })}
           />
         </Row>
-        <Row label="Layout">
+        <Row label="Layout" tip="Compact draws rows closer together, to fit more on screen. Text stays the same size.">
           <Segmented
             value={view.compact ? "compact" : "comfortable"}
             options={[
@@ -170,7 +180,10 @@ export function Settings({
       </Section>
 
       <Section title="Scanning" icon="search">
-        <Row label="Rescan">
+        <Row
+          label="Rescan"
+          tip="A scan reads the names and versions of what's installed. It never opens a plug-in. Watching folders costs almost nothing while Patch Pilot sits in the tray."
+        >
           <Segmented<AppPrefs["rescan"]>
             value={prefs.rescan}
             options={[
@@ -187,7 +200,7 @@ export function Settings({
           label="Rescan right after an update"
           hint="So This machine shows what the new version reads."
         />
-        <Row label="DAWs here">
+        <Row label="DAWs here" tip="Which music apps this machine uses. Their templates, scripts and settings are compared and synced; an unticked one is left out.">
           <Check
             checked={view.reaper}
             onChange={(on) => save(setDawWatched("reaper", on), { reaper: on })}
@@ -215,6 +228,7 @@ export function Settings({
           onChange={(on) => save(setOpenAtLogin(on), { open_at_login: on })}
           label="Open at login, in the tray"
           hint="Patch Pilot watches for changes quietly."
+          tip="Patch Pilot starts with the computer and sits as a small icon by the clock, using almost no CPU. That's how it notices new plug-ins and keeps files in sync without you opening it."
         />
         <Check
           checked={prefs.window_at_login}
@@ -230,6 +244,7 @@ export function Settings({
           onChange={(on) => save(setDriftAlerts(on), { drift_alerts: on })}
           label="Drift alerts"
           hint="When a machine falls further behind the Primary Rig."
+          tip="Drift is machines slowly falling out of step: a plug-in updated or removed on one and not the others. With this on, Patch Pilot tells you when a machine's parity score drops."
         />
         <Check
           checked={prefs.sync_notices}
@@ -242,6 +257,7 @@ export function Settings({
           onChange={(on) => savePrefs({ update_notices: on })}
           label="Offer updates"
           hint="Off: only Check for Updates looks."
+          tip="Updates to Patch Pilot itself, not to your plug-ins."
         />
         <div className="flex min-h-7 items-center gap-2 text-xs">
           <label className="flex items-center gap-2">
@@ -251,7 +267,7 @@ export function Settings({
               checked={!!quiet}
               onChange={(e) => savePrefs({ quiet_hours: e.target.checked ? { from: 22, to: 8 } : null })}
             />
-            Quiet hours
+            <span title="Hours when Patch Pilot shows no pop-up notifications, for sessions or sleep. Syncing and scanning carry on.">Quiet hours</span>
           </label>
           {quiet && (
             <>
@@ -279,7 +295,11 @@ export function Settings({
         </div>
       </Section>
 
-      <Section title="Hidden items" icon="hidden">
+      <Section
+        title="Hidden items"
+        icon="hidden"
+        tip="Things you chose Ignore on. They're left out of every count and score until you bring them back here."
+      >
         {ignores.length ? (
           <IgnoredToggle ignores={ignores} machine={null} onError={onError} listed />
         ) : (
@@ -291,7 +311,10 @@ export function Settings({
       </Section>
 
       <Section title="Data" icon="data">
-        <Row label="Undo history">
+        <Row
+          label="Undo history"
+          tip="Before Patch Pilot changes a file it saves the old one as a restore point, which is what Undo in History uses. This is how long those are kept."
+        >
           <select
             aria-label="Keep restore points for"
             value={prefs.restore_days ?? 0}
@@ -330,11 +353,14 @@ export function Settings({
 function Section({
   title,
   icon,
+  tip,
   flush = false,
   children,
 }: {
   title: string;
   icon: GlyphName;
+  /** A hover hint on the heading. */
+  tip?: string;
   /** For a panel of Notice lines, which bring their own padding. */
   flush?: boolean;
   children: ReactNode;
@@ -343,17 +369,19 @@ function Section({
     <section>
       <Label className="flex items-center gap-1.5 px-4 pb-1.5 pt-4">
         <Glyph name={icon} size={12} />
-        {title}
+        <span title={tip}>{title}</span>
       </Label>
       <Panel className={`mx-3 ${flush ? "p-1" : "px-3 py-1.5"}`}>{children}</Panel>
     </section>
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+function Row({ label, tip, children }: { label: string; /** A hover hint on the label. */ tip?: string; children: ReactNode }) {
   return (
     <div className="flex min-h-8 items-center gap-3 text-xs">
-      <span className="w-24 shrink-0 text-dim">{label}</span>
+      <span className="w-24 shrink-0 text-dim" title={tip}>
+        {label}
+      </span>
       {children}
     </div>
   );
@@ -364,16 +392,19 @@ function Check({
   onChange,
   label,
   hint,
+  tip,
   disabled,
 }: {
   checked: boolean;
   onChange: (on: boolean) => void;
   label: string;
   hint?: string;
+  /** A longer explanation, on hover. */
+  tip?: string;
   disabled?: boolean;
 }) {
   return (
-    <label className={`flex min-h-7 shrink-0 items-center gap-2 text-xs ${disabled ? "opacity-50" : ""}`}>
+    <label className={`flex min-h-7 shrink-0 items-center gap-2 text-xs ${disabled ? "opacity-50" : ""}`} title={tip}>
       <input
         type="checkbox"
         className="accent-accent"
@@ -382,7 +413,11 @@ function Check({
         onChange={(e) => onChange(e.target.checked)}
       />
       <span>{label}</span>
-      {hint && <span className="min-w-0 truncate text-[11px] text-dim">{hint}</span>}
+      {hint && (
+        <span className="min-w-0 truncate text-[11px] text-dim" title={tip ? undefined : hint}>
+          {hint}
+        </span>
+      )}
     </label>
   );
 }
