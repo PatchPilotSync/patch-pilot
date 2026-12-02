@@ -86,6 +86,7 @@ pub fn observe(store: &Store, this: Option<&str>) -> Result<Vec<Observed>, Strin
         return Ok(Vec::new());
     };
     let ignored = ignored_keys(store)?;
+    let primary = golden.info.source_machine_id.as_deref();
     let mut out = Vec::new();
     for info in store.machines().map_err(err)? {
         let Some(scan) = store.latest_manifest(&info.id).map_err(err)? else {
@@ -93,13 +94,18 @@ pub fn observe(store: &Store, this: Option<&str>) -> Result<Vec<Observed>, Strin
         };
         let profile = store.target_for(&info.id).map_err(err)?;
         let c = compare(&golden.manifest, &profile, &scan);
-        out.push(Observed::new(
+        let seen = Observed::new(
             &info.id,
             &info.name,
             Some(info.id.as_str()) == this,
             &c,
             &ignored,
-        ));
+        );
+        out.push(if Some(info.id.as_str()) == primary {
+            seen.without_suggestions()
+        } else {
+            seen
+        });
     }
     Ok(out)
 }
@@ -307,6 +313,44 @@ mod tests {
         // Nothing new since: says so instead of making an empty version.
         let e = update_from(&mut store, &studio.machine.id, 3).unwrap_err();
         assert!(e.contains("already matches v2"), "{e}");
+    }
+
+    #[test]
+    fn the_primary_machine_never_hears_of_its_own_new_things() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        let (mut store, studio) = studio_store();
+        crate::save_scan(&mut store, &load("parity/score/laptop.json")).unwrap();
+        let this = Some(studio.machine.id.as_str());
+        assert!(check_alerts(&store, app, this).unwrap().is_empty());
+        let laptop_dir = tempfile::tempdir().unwrap();
+        let on_laptop = Some("travel-laptop");
+        assert!(
+            check_alerts(&store, laptop_dir.path(), on_laptop)
+                .unwrap()
+                .is_empty()
+        );
+
+        // Something sync placed on the Primary machine after its version was saved.
+        let mut later = studio.clone();
+        let mut item = later.items[0].clone();
+        item.product_id = Some(ProductId("acme-delay".into()));
+        later.items.push(item);
+        let mut p = later.products[0].clone();
+        p.canonical_id = ProductId("acme-delay".into());
+        p.name = "Acme Delay".into();
+        later.products.push(p);
+        crate::save_scan(&mut store, &later).unwrap();
+        let a = check_alerts(&store, app, this).unwrap();
+        assert!(a.is_empty(), "{a:?}");
+
+        // The same thing on another machine is still news.
+        let laptop = laptop_with_delay();
+        crate::save_scan(&mut store, &laptop).unwrap();
+        assert_eq!(laptop.machine.id, "travel-laptop");
+        let alerts = check_alerts(&store, laptop_dir.path(), on_laptop).unwrap();
+        assert_eq!(alerts.len(), 1, "{alerts:?}");
+        assert_eq!(alerts[0].title(), "New on Travel Laptop: Acme Delay");
     }
 
     #[test]
