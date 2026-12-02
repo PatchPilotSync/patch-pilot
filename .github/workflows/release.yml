@@ -270,6 +270,23 @@ jobs:
               exit 1
             fi
           done
+          # tauri-action points a draft's download links at
+          # releases/latest/download/..., which follows whatever release is
+          # latest when the app downloads, not this one. An app that saw this
+          # version's latest.json but downloads after the next release is out
+          # got a 404 (0.4.66 -> 0.4.70 on Windows) or a file whose signature
+          # doesn't match. Pin every link to this release's tag.
+          tag="${{ needs.prepare.outputs.tag }}"
+          jq --arg from "/releases/latest/download/" --arg to "/releases/download/$tag/" \
+            '.platforms |= map_values(.url |= sub($from; $to))' latest.json > latest.pinned.json
+          if jq -e '[.platforms[].url | select(contains("/releases/latest/"))] | length > 0' latest.pinned.json > /dev/null; then
+            echo "::error::latest.json still has a link to releases/latest"
+            exit 1
+          fi
+          jq -r '.platforms[].url' latest.pinned.json
+          gh api -X DELETE "repos/$RELEASES_REPO/releases/assets/$asset"
+          gh api -X POST -H "Content-Type: application/json" --input latest.pinned.json \
+            "https://uploads.github.com/repos/$RELEASES_REPO/releases/${{ needs.prepare.outputs.release_id }}/assets?name=latest.json" > /dev/null
           gh api -X PATCH "repos/$RELEASES_REPO/releases/${{ needs.prepare.outputs.release_id }}" \
             -F draft=false
       # The release is already out by now, so a failure here only leaves the

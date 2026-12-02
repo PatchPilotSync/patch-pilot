@@ -73,7 +73,10 @@ When one exists they show what changed and install it only if the user clicks
    once the release is out. Pushing a `v<x.y.z>` tag yourself works too.
 4. The **Release** workflow checks the versions match the tag, builds macOS
    (Apple silicon and Intel) and Windows, and publishes the release with
-   `latest.json`. Apps pick it up at their next launch.
+   `latest.json`. Apps pick it up at their next launch. Before publishing it
+   pins every download link in `latest.json` to the release's own tag
+   (`releases/download/v<x.y.z>/...`, decision #143), so an app that saw one
+   version still downloads that version after a newer release is out.
 5. Its last job, **Show release on the main repo** (`mirror-release.yml`,
    decision #120), copies the release's title, notes and installers (the two
    `.dmg` files and the `-setup.exe`) to a release with the same tag on
