@@ -10,6 +10,14 @@ becomes its release notes, which the app shows when it offers that update
 
 - **A simpler Compare screen.** The score's reasons are now one line ("Why 78, not 100") that opens to a tidy list, one reason per row with the points it costs. The row of tabs that repeated the group counts is gone. Groups start folded and sit under two headings, "Needs a look" and "Fine as they are", with In parity as a group like the rest. The vendor and format menus are behind a small Filter button.
 
+## 0.4.64 - 2026-12-02
+
+### Fixed
+
+- **"Bring them over" on the Reaper startup action notice now brings the scripts.** If the scripts had been removed since this machine's last scan, Patch Pilot still believed they were here, brought nothing, and said "Nothing was brought over" in green. It now checks the disk, brings the missing scripts with the files they need, and rescans.
+- **Bring over always says why when a file doesn't come.** A file you asked for that is already here, isn't on the Primary Rig either, or is hidden on this machine is named with the reason. "Nothing was brought over" is never shown as a success.
+- The startup action notice only offers "Bring them over" for scripts the Primary Rig has, and says so when it doesn't have them.
+
 ## 0.4.63 - 2026-12-02
 
 ### Improved

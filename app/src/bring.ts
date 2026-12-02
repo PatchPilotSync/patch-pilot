@@ -1,4 +1,4 @@
-import { fileKey, type BringResult, type FileToBring } from "./api";
+import { fileKey, type BringResult, type FileToBring, type SkippedFile } from "./api";
 
 /**
  * Files that only work together (decision #62): a script and the files it
@@ -51,7 +51,7 @@ export function bringSummary(
   from: string,
   /** Files left out before asking: they need a file too large to send. */
   tooLarge = 0,
-): { text: string; warn: string | null } {
+): BringSummary {
   let text: string;
   if (r.written > 0) {
     text = `Brought over ${files(r.written)}`;
@@ -65,6 +65,20 @@ export function bringSummary(
     text = "Nothing was brought over.";
   }
   const warn: string[] = [];
+  const skipped = (why: SkippedFile["why"]) => r.skipped.filter((s) => s.why === why).map((s) => s.rel);
+  const here = skipped("here");
+  const absent = skipped("not_in_source");
+  const hidden = skipped("hidden");
+  if (here.length > 0)
+    warn.push(`${files(here.length)} already on this machine (${short(here)}).`);
+  if (absent.length > 0)
+    warn.push(
+      `${files(absent.length)} (${short(absent)}) ${absent.length === 1 ? "isn't" : "aren't"} on ${from} either, so there is nothing to copy.`,
+    );
+  if (hidden.length > 0)
+    warn.push(
+      `${files(hidden.length)} (${short(hidden)}) ${hidden.length === 1 ? "is" : "are"} hidden on this machine: show ${hidden.length === 1 ? "it" : "them"} again in Settings > Hidden items first.`,
+    );
   if (tooLarge > 0)
     warn.push(
       `${files(tooLarge)} left out because ${tooLarge === 1 ? "it is, or needs," : "they are, or need,"} a file over the 2 MB the link can carry.`,
@@ -81,7 +95,17 @@ export function bringSummary(
     warn.push(
       `${files(r.held_back.length)} left behind (${short(r.held_back)}) because a file ${r.held_back.length === 1 ? "it needs" : "they need"} didn't arrive; ${r.held_back.length === 1 ? "it" : "they"} wouldn't work without it.`,
     );
-  return { text, warn: warn.length ? warn.join(" ") : null };
+  // Green is for files that arrived or were here all along; "nothing" never is.
+  const ok = r.written > 0 || r.same > 0;
+  return { text, warn: warn.length ? warn.join(" ") : null, ok };
+}
+
+/** What a bring-over did (`text`) and what was left out and why (`warn`). */
+export interface BringSummary {
+  text: string;
+  warn: string | null;
+  /** `text` is good news: show it green. False when nothing came, which is never a success. */
+  ok: boolean;
 }
 
 /** "a.lua, b.lua and 3 more" */

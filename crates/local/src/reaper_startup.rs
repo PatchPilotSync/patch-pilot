@@ -40,13 +40,31 @@ pub struct StartupCheck {
     pub primary_unknown: bool,
     /// The scripts the startup action here runs that aren't on this machine.
     pub missing_scripts: Vec<String>,
+    /// Those of them the Primary Rig has, so they can be brought over. The
+    /// rest were never on the Primary Rig either (or are ignored here).
+    pub bringable_scripts: Vec<String>,
     /// The Primary Rig's `Scripts/__startup.lua` is missing here or differs.
+    /// Those of them the Primary Rig has but this machine's ignores leave
+    /// out. Filled by [`StartupCheck::note_hidden`].
+    pub hidden_scripts: Vec<String>,
     pub startup_script_differs: bool,
     /// There is a Primary Rig to bring files from (and this isn't it).
     pub has_primary: bool,
 }
 
 impl StartupCheck {
+    /// Name the missing scripts that `whole`, the Primary Rig before this
+    /// machine's profile and ignores narrowed it, has: those are hidden
+    /// here, not absent from the Primary Rig.
+    pub fn note_hidden(&mut self, whole: &Manifest) {
+        self.hidden_scripts = self
+            .missing_scripts
+            .iter()
+            .filter(|rel| !self.bringable_scripts.contains(rel) && has_file(whole, rel))
+            .cloned()
+            .collect();
+    }
+
     /// Whether there is anything to show.
     pub fn needs_attention(&self) -> bool {
         self.status != Status::Ok || !self.missing_scripts.is_empty() || self.startup_script_differs
@@ -60,6 +78,16 @@ fn hash_of<'a>(m: &'a Manifest, rel: &str) -> Option<&'a ContentHash> {
         .iter()
         .find(|i| i.path == path)
         .and_then(|i| i.content_hash.as_ref())
+}
+
+/// Whether a manifest has a file at `rel` below Reaper's resource folder
+/// (paths compare without case).
+fn has_file(m: &Manifest, rel: &str) -> bool {
+    m.items.iter().any(|i| {
+        matches!(&i.path, PortablePath::Logical { root, rel: r }
+            if root == REAPER_RESOURCES && r.eq_ignore_ascii_case(rel))
+            && i.content_hash.is_some()
+    })
 }
 
 /// Check the startup action in Reaper's resource folder `dir` (on `os`)
@@ -77,11 +105,13 @@ pub fn check(dir: &Path, os: Os, primary: Option<&Manifest>) -> StartupCheck {
     let missing_scripts: Vec<String> = here
         .iter()
         .flat_map(|a| &a.scripts)
-        .filter(|rel| {
-            !rel.split('/')
-                .fold(dir.to_owned(), |p, s| p.join(s))
-                .is_file()
-        })
+        .filter(|rel| crate::find_file(dir, rel).is_none())
+        .cloned()
+        .collect();
+    // Only what the Primary Rig has can come from it.
+    let bringable_scripts = missing_scripts
+        .iter()
+        .filter(|rel| primary.is_some_and(|p| has_file(p, rel)))
         .cloned()
         .collect();
 
@@ -120,6 +150,8 @@ pub fn check(dir: &Path, os: Os, primary: Option<&Manifest>) -> StartupCheck {
         primary: primary_action,
         here,
         missing_scripts,
+        bringable_scripts,
+        hidden_scripts: Vec::new(),
         startup_script_differs,
         has_primary: primary.is_some(),
     }
@@ -240,7 +272,39 @@ mod tests {
         let c = check(mac.path(), Os::Macos, None);
         assert_eq!(c.status, Status::Ok);
         assert_eq!(c.missing_scripts, ["Scripts/nvk/folder.lua"]);
+        assert!(c.bringable_scripts.is_empty());
         assert!(c.needs_attention());
+    }
+
+    #[test]
+    fn only_scripts_the_primary_rig_has_can_be_brought_over() {
+        let sws = reaper_startup::view_for("_aa");
+        let mac = here(Some("[Misc]\nGlobalStartupAction=_aa\n"), false);
+        // The Primary Rig runs the same action but lacks the script too.
+        let pc = primary(&[("S&M.ini", &sws)]);
+        let c = check(mac.path(), Os::Macos, Some(&pc));
+        assert_eq!(c.missing_scripts, ["Scripts/nvk/folder.lua"]);
+        assert!(c.bringable_scripts.is_empty());
+        // It has it, spelled its own way.
+        let pc = primary(&[("S&M.ini", &sws), ("Scripts/NVK/Folder.lua", b"--")]);
+        let c = check(mac.path(), Os::Macos, Some(&pc));
+        assert_eq!(c.bringable_scripts, ["Scripts/nvk/folder.lua"]);
+        // Ignored here: the narrowed Primary Rig lacks it, the whole one doesn't.
+        let narrowed = primary(&[("S&M.ini", &sws)]);
+        let mut c = check(mac.path(), Os::Macos, Some(&narrowed));
+        c.note_hidden(&pc);
+        assert!(c.bringable_scripts.is_empty());
+        assert_eq!(c.hidden_scripts, ["Scripts/nvk/folder.lua"]);
+    }
+
+    #[test]
+    fn a_script_spelled_in_another_case_is_found() {
+        let mac = here(Some("[Misc]\nGlobalStartupAction=_aa\n"), false);
+        std::fs::create_dir_all(mac.path().join("Scripts/NVK")).unwrap();
+        std::fs::write(mac.path().join("Scripts/NVK/Folder.LUA"), "--").unwrap();
+        let c = check(mac.path(), Os::Macos, None);
+        assert!(c.missing_scripts.is_empty());
+        assert!(!c.needs_attention());
     }
 
     #[test]

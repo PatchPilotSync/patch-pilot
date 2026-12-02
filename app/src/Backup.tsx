@@ -1366,7 +1366,11 @@ export function Restore({
           ))}
         </ul>
       )}
-      {result && <p className="text-[11px] text-ok">{restoreSummary(result)}</p>}
+      {result && (
+        <p className={`text-[11px] ${result.written > 0 || result.same > 0 ? "text-ok" : "text-warn"}`}>
+          {restoreSummary(result)}
+        </p>
+      )}
       {groups.length > 0 && !result && (
         <p className="text-[11px] text-dim">
           Each file goes to the right place for this machine, anything it replaces is saved first, and you can undo it in

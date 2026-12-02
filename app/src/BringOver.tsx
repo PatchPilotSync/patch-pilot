@@ -206,7 +206,7 @@ export function BringOver({ onError }: { onError: (e: string) => void }) {
         )}
 
         {summary && (
-          <p className="mt-1.5 text-[11px] text-ok">
+          <p className={`mt-1.5 text-[11px] ${summary.ok ? "text-ok" : "text-warn"}`}>
             {summary.text}
             {summary.warn && <span className="text-warn"> {summary.warn}</span>}
           </p>

@@ -52,11 +52,23 @@ function what(c: StartupCheck): { text: string; detail: string | null; keys: str
       break;
   }
   if (c.missing_scripts.length > 0 && c.here) {
+    // Only what the Primary Rig has can come from it; say so for the rest.
+    const hidden = c.hidden_scripts.length;
+    const nowhere = c.missing_scripts.length - c.bringable_scripts.length - hidden;
+    const why = [
+      c.has_primary && nowhere > 0
+        ? `${nowhere === c.missing_scripts.length ? "The Primary Rig doesn't have them either" : `The Primary Rig doesn't have ${nowhere} of them either`}: install them in Reaper (Extensions > ReaPack), or take them out of the action.`
+        : null,
+      hidden > 0
+        ? `${scripts(hidden)} ${hidden === 1 ? "is" : "are"} hidden on this machine: show ${hidden === 1 ? "it" : "them"} again in Settings > Hidden items to bring ${hidden === 1 ? "it" : "them"} over.`
+        : null,
+      !c.has_primary ? "Install them in Reaper (Extensions > ReaPack), or take them out of the action." : null,
+    ].filter(Boolean);
     return {
       text: `Reaper's startup action, ${named(c.here)}, runs ${scripts(c.missing_scripts.length)} this machine doesn't have.`,
-      detail: c.missing_scripts.join("\n"),
-      keys: c.has_primary ? c.missing_scripts.map((rel) => `${ROOT}/${rel}`) : [],
-      fix: "Bring them over",
+      detail: [...c.missing_scripts, ...why].join("\n"),
+      keys: c.bringable_scripts.map((rel) => `${ROOT}/${rel}`),
+      fix: c.bringable_scripts.length === 1 ? "Bring it over" : "Bring them over",
     };
   }
   if (c.startup_script_differs) {
@@ -81,7 +93,8 @@ export function ReaperStartupNotice({ onError }: { onError: (e: string) => void 
   const [check, setCheck] = useState<StartupCheck | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<string | null>(null);
+  // What the fix did. Only green when it worked: "nothing was brought over" is not a success.
+  const [done, setDone] = useState<{ text: string; ok: boolean } | null>(null);
 
   const load = useCallback(() => {
     reaperStartup().then(setCheck, (e) => onError(String(e)));
@@ -94,15 +107,20 @@ export function ReaperStartupNotice({ onError }: { onError: (e: string) => void 
 
   if (!check) return null;
   const line = what(check);
-  if (!line) return done ? <Notice tone="ok" icon="knob" text={<span className="text-ok">{done}</span>} /> : null;
+  if (!line) return done?.ok ? <Notice tone="ok" icon="knob" text={<span className="text-ok">{done.text}</span>} /> : null;
 
   async function fix(keys: string[]) {
     setBusy(true);
     setDone(null);
     try {
       const r = await bringFiles(keys);
-      const { text, warn } = bringSummary(r, "the Primary Rig");
-      setDone(r.written > 0 ? `${text} Reopen Reaper to run it.` : (warn ?? text));
+      const { text, warn, ok } = bringSummary(r, "the Primary Rig");
+      setDone({
+        text: [r.written > 0 ? `${text} Reopen Reaper to run it.` : text, warn].filter(Boolean).join(" "),
+        ok: ok && !warn,
+      });
+      // What didn't come, and why, is in the folded part: show it.
+      if (!ok || warn) setOpen(true);
       load();
     } catch (e) {
       onError(String(e));
@@ -133,7 +151,7 @@ export function ReaperStartupNotice({ onError }: { onError: (e: string) => void 
       }
     >
       <div className="flex flex-col gap-1 pb-1.5 pl-6 pr-2 pt-0.5 text-[11px] text-dim">
-        {done && <p className="text-ok">{done}</p>}
+        {done && <p className={done.ok ? "text-ok" : "text-warn"}>{done.text}</p>}
         {line.detail && <p className="whitespace-pre-line">{line.detail}</p>}
         <p>SWS runs it each time Reaper opens (Extensions &gt; Startup actions). Reaper must be closed to change it.</p>
       </div>

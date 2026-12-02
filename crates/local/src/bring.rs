@@ -417,6 +417,127 @@ fn link(mut files: Vec<FileToBring>) -> Vec<FileToBring> {
     files
 }
 
+/// Why a file that was asked for isn't in the list of files to bring.
+/// Mirrored in `app/src/api.ts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotBrought {
+    /// It is on this machine already.
+    Here,
+    /// The machine the files come from doesn't have it either.
+    NotInSource,
+    /// The source has it, but this machine's profile or ignores leave it out.
+    Hidden,
+}
+
+/// A file asked for that wasn't brought over, and why. Mirrored in
+/// `app/src/api.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Skipped {
+    pub rel: String,
+    pub why: NotBrought,
+}
+
+/// What [`asked_for`] makes of the keys a bring-over was asked for.
+#[derive(Debug, Default)]
+pub struct Asked {
+    /// The list, plus the files asked for that this machine's last scan says
+    /// are here but aren't any more (see [`asked_for`]).
+    pub files: Vec<FileToBring>,
+    /// `keys` as the list spells them (paths compare without case).
+    pub keys: Vec<String>,
+    /// The keys that can't be brought, each with why.
+    pub skipped: Vec<Skipped>,
+    /// The last scan here was out of date: it listed files that are gone.
+    pub stale_scan: bool,
+}
+
+/// Match the `keys` a bring-over was asked for against `listed` (what
+/// [`files_to_bring`] found), so that asking never quietly does nothing.
+///
+/// The list comes from this machine's last scan. A file deleted since is
+/// still "here" to it, so it isn't listed: such files (and the files they
+/// need that are gone too) are found by looking on disk and added. Every
+/// other key that isn't listed is reported with the reason.
+pub fn asked_for(
+    source: &Manifest,
+    profile: &TargetProfile,
+    machine: Option<&Manifest>,
+    listed: Vec<FileToBring>,
+    keys: &[String],
+) -> Asked {
+    let spelled: HashMap<String, String> = listed
+        .iter()
+        .map(|f| (f.key().to_lowercase(), f.key()))
+        .collect();
+    let mut out = Asked::default();
+    let mut unlisted = Vec::new();
+    for key in keys {
+        match spelled.get(&key.to_lowercase()) {
+            Some(k) => out.keys.push(k.clone()),
+            None => unlisted.push(key.clone()),
+        }
+    }
+    if unlisted.is_empty() {
+        out.files = listed;
+        return out;
+    }
+
+    let mut dirs: HashMap<String, Option<PathBuf>> = HashMap::new();
+    let mut on_disk = |root: &str, rel: &str| {
+        dirs.entry(root.to_owned())
+            .or_insert_with(|| root_dir(machine, root))
+            .as_deref()
+            .is_some_and(|dir| crate::find_file(dir, rel).is_some())
+    };
+    // Everything the source would give a machine with nothing on it.
+    let all = files_to_bring(source, profile, None);
+    let by_key: HashMap<String, &FileToBring> =
+        all.iter().map(|f| (f.key().to_lowercase(), f)).collect();
+    let mut gone: BTreeMap<String, FileToBring> = BTreeMap::new();
+    let mut todo = Vec::new();
+    let mut unhidden: Option<Vec<FileToBring>> = None;
+    for key in unlisted {
+        let (root, rel) = key.split_once('/').unwrap_or((key.as_str(), ""));
+        let why = if on_disk(root, rel) {
+            NotBrought::Here
+        } else if let Some(f) = by_key.get(&key.to_lowercase()) {
+            out.keys.push(f.key());
+            todo.push(*f);
+            continue;
+        } else if unhidden
+            .get_or_insert_with(|| files_to_bring(source, &TargetProfile::default(), None))
+            .iter()
+            .any(|f| f.key().eq_ignore_ascii_case(&key))
+        {
+            NotBrought::Hidden
+        } else {
+            NotBrought::NotInSource
+        };
+        out.skipped.push(Skipped {
+            rel: rel.to_owned(),
+            why,
+        });
+    }
+    // The files they need that are gone as well.
+    while let Some(f) = todo.pop() {
+        if spelled.contains_key(&f.key().to_lowercase()) || gone.contains_key(&f.key()) {
+            continue;
+        }
+        if on_disk(&f.root, &f.rel) {
+            continue;
+        }
+        todo.extend(f.needs.iter().filter_map(|n| by_key.get(&n.to_lowercase())));
+        gone.insert(f.key(), f.clone());
+    }
+    out.stale_scan = !gone.is_empty();
+    let mut files = listed;
+    files.extend(gone.into_values());
+    files.sort_by(|a, b| (&a.app, &a.rel).cmp(&(&b.app, &b.rel)));
+    out.files = link(files);
+    out
+}
+
 /// `keys` and every listed file they need, directly or through others.
 pub fn with_needs<'a>(files: &'a [FileToBring], keys: &[String]) -> Vec<&'a FileToBring> {
     let by_key: HashMap<String, &FileToBring> = files.iter().map(|f| (f.key(), f)).collect();
@@ -850,6 +971,111 @@ mod tests {
             files_to_bring(&golden, &TargetProfile::default(), None).len(),
             4
         );
+    }
+
+    /// Joshua's Mac, 2026-12-01: its last scan still listed three nvk
+    /// scripts that were gone, so "Bring them over" brought nothing and said
+    /// so in green.
+    #[test]
+    fn a_file_asked_for_is_brought_or_named_with_why_not() {
+        use patchpilot_core::{Matcher, ProfileRule, RuleAction};
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_string_lossy().into_owned();
+        let script = |rel: &str, needs: &[&str]| Item {
+            needs_files: needs.iter().map(|n| (*n).to_owned()).collect(),
+            ..template(Os::Windows, rel, rel)
+        };
+        let golden = manifest(
+            Os::Windows,
+            r"C:\Users\a\AppData\Roaming\REAPER",
+            vec![
+                script("Scripts/nvk/TAKES.lua", &["Scripts/nvk/Data/lib.lua"]),
+                script("Scripts/nvk/Data/lib.lua", &[]),
+                script("Scripts/nvk/here.lua", &[]),
+                script("Scripts/other/hidden.lua", &[]),
+                script("Scripts/new.lua", &[]),
+            ],
+        );
+        // The Mac's last scan saw everything but new.lua; only here.lua is
+        // still on disk.
+        let mac = manifest(
+            Os::Macos,
+            &dir,
+            golden
+                .items
+                .iter()
+                .filter(|i| !matches!(&i.path, PortablePath::Logical { rel, .. } if rel == "Scripts/new.lua"))
+                .cloned()
+                .collect(),
+        );
+        std::fs::create_dir_all(tmp.path().join("Scripts/nvk")).unwrap();
+        std::fs::write(tmp.path().join("Scripts/nvk/here.lua"), "x").unwrap();
+        let profile = TargetProfile {
+            rules: vec![ProfileRule {
+                action: RuleAction::Exclude,
+                matcher: Matcher::PathGlob(format!("{REAPER_RESOURCES}/Scripts/other/**")),
+            }],
+            ..TargetProfile::default()
+        };
+        let listed = files_to_bring(&golden, &profile, Some(&mac));
+        assert_eq!(listed.len(), 1, "the stale scan hides the missing files");
+
+        let key = |rel: &str| format!("{REAPER_RESOURCES}/{rel}");
+        let asked = asked_for(
+            &golden,
+            &profile,
+            Some(&mac),
+            listed.clone(),
+            &[
+                key("scripts/NVK/takes.lua"),
+                key("Scripts/nvk/here.lua"),
+                key("Scripts/other/hidden.lua"),
+                key("Scripts/nowhere.lua"),
+                key("scripts/NEW.lua"),
+            ],
+        );
+        assert!(asked.stale_scan);
+        // Spelled as the Primary Rig spells them, with the gone file found.
+        assert_eq!(
+            asked.keys,
+            [key("Scripts/new.lua"), key("Scripts/nvk/TAKES.lua")]
+        );
+        let chosen: Vec<_> = with_needs(&asked.files, &asked.keys)
+            .iter()
+            .map(|f| f.rel.as_str())
+            .collect();
+        assert_eq!(
+            chosen,
+            [
+                "Scripts/new.lua",
+                "Scripts/nvk/Data/lib.lua",
+                "Scripts/nvk/TAKES.lua"
+            ]
+        );
+        let why: Vec<_> = asked
+            .skipped
+            .iter()
+            .map(|s| (s.rel.as_str(), s.why))
+            .collect();
+        assert_eq!(
+            why,
+            [
+                ("Scripts/nvk/here.lua", NotBrought::Here),
+                ("Scripts/other/hidden.lua", NotBrought::Hidden),
+                ("Scripts/nowhere.lua", NotBrought::NotInSource),
+            ]
+        );
+
+        // Everything asked for is listed: nothing more to look up.
+        let asked = asked_for(
+            &golden,
+            &profile,
+            Some(&mac),
+            listed,
+            &[key("Scripts/new.lua")],
+        );
+        assert!(!asked.stale_scan && asked.skipped.is_empty());
+        assert_eq!(asked.files.len(), 1);
     }
 
     #[test]
