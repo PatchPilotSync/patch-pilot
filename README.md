@@ -74,12 +74,14 @@ Syncing files is careful: a file you delete on one machine stays on the others, 
 - **Keep files in sync** — Reaper templates, FX chains, scripts (with every file they need, including ReaPack packages), themes, shortcuts, menus and mouse modifiers; Ableton Live templates, presets, racks, Max for Live devices, Collections, Places and Options.txt; and plug-in presets from Serum, FabFilter, Valhalla, u-he, Soundtoys and many more. Renames follow too. Reaper shortcuts from a PC are adjusted to work on a Mac.
 - **Bring over** — copy another machine's files onto this one by hand, one file, a whole folder or every template at once.
 - **Backup** — every template, script, setting and preset backed up to your cloud folder after each change, with earlier versions kept. A new machine can start from another machine's backup.
+- **Plug-in vendors** — plug-ins are grouped by maker. If Patch Pilot can't tell who made one, set it once and every linked machine picks it up.
 - **Ignore** — hide anything you don't want on a machine (a plug-in, a file, a folder, a step), on this machine only or everywhere. It leaves the score and every count.
 - **Duplicate presets** — find the same preset saved in several folders and clean up the extra copies.
 - **Installer Vault** — keep your installers in one folder on your own drive. Patch Pilot spots new ones in Downloads and runs the right one when you click.
 - **History and undo** — a restore point before every change Patch Pilot makes to a file, so anything can be undone.
 - **Rig Report** — share a list of your plug-ins and score as a web page or text, for forums or collaborators. It never includes file paths or licence details.
 - **Always on, barely there** — opens when your computer starts, waits in the tray or menu bar, and rescans by itself when you add or update a plug-in. It uses next to no CPU while it waits.
+- **Hover for help** — point at a score, a tag or a button to see what it means.
 - **Settings in one place** — what syncs on this machine, light or dark (or follow the system), text size, starting with your computer, which alerts you get, and the items you've hidden.
 
 ## What Patch Pilot is not
