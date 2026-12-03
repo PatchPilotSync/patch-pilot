@@ -4,6 +4,14 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
+## 0.4.78 - 2026-12-03
+
+### Changed
+
+- **The Primary Rig keeps itself up to date.** On your Primary machine, a plug-in you install or a preset, template or script you edit becomes part of the Primary Rig after the next scan, and your other machines catch up. No more pressing Update Primary Rig. If a scan is suddenly missing a big part of the rig (a drive that wasn't plugged in, say), it waits for you instead. Prefer to do it by hand? Settings › Primary Rig.
+- **Go back to an earlier Primary Rig.** History now lists Primary Rig versions and what changed in each; "Use this version…" brings an earlier one back.
+- First-run setup and the tour explain it.
+
 ## 0.4.77 - 2026-12-03
 
 ### Fixed
