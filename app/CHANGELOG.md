@@ -4,6 +4,13 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
+## 0.4.77 - 2026-12-03
+
+### Fixed
+
+- **A broken folder link is named in plain words.** If a folder in Reaper's resource folder (Scripts, say) is a link to somewhere that no longer exists, or a Finder alias, bringing files into it used to fail with "File exists (os error 17)". Patch Pilot now says which folder it is and where it points, before changing anything, and the startup action notice explains it instead of offering a button that can't work.
+- The startup action notice reads "so they come from …" instead of "so them come from …".
+
 ## 0.4.76 - 2026-12-03
 
 ### Fixed

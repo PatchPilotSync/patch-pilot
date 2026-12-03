@@ -293,3 +293,29 @@ fn go_back_restores_files_as_they_were_at_a_scan() {
     assert_eq!(read(&a).as_deref(), Some("a3"));
     assert_eq!(read(&b).as_deref(), Some("b"));
 }
+
+#[test]
+fn a_folder_on_the_way_that_is_a_file_stops_the_change_before_it_starts() {
+    let mut r = rig();
+    let ok = r.files.join("TrackTemplates").join("A.RTrackTemplate");
+    std::fs::write(&ok, "before").unwrap();
+    std::fs::write(r.files.join("Scripts"), "a Finder alias").unwrap();
+    let blocked = r.files.join("Scripts").join("nvk").join("a.lua");
+    let err = apply_changes(
+        &mut r.store,
+        &r.blobs,
+        &set(
+            "blocked",
+            vec![change(&ok, Some("after")), change(&blocked, Some("x"))],
+            1,
+        ),
+    )
+    .unwrap_err();
+    assert!(matches!(err, ApplyError::NotAFolder(_)), "{err}");
+    assert!(
+        err.to_string().contains("Scripts is a file, not a folder"),
+        "{err}"
+    );
+    assert_eq!(read(&ok).as_deref(), Some("before"));
+    assert!(r.store.restore_points("m1").unwrap().is_empty());
+}

@@ -79,9 +79,16 @@ function what(c: StartupCheck): Line | null {
       hidden -
       (other?.scripts.length ?? 0);
     const them = (n: number) => (n === 1 ? "it" : "them");
+    const n = other?.scripts.length ?? 0;
+    const all = n === c.missing_scripts.length;
     const why = [
+      c.blocked
+        ? `${c.blocked}, so nothing can be put in it. Reconnect it or remove it (Reaper makes a new folder), then press Rescan.`
+        : null,
       other
-        ? `${c.has_primary ? `The Primary Rig doesn't have ${other.scripts.length === c.missing_scripts.length ? "them" : scripts(other.scripts.length)}, so ${them(other.scripts.length)} ${other.scripts.length === 1 ? "comes" : "come"}` : `${other.scripts.length === c.missing_scripts.length ? "They come" : `${scripts(other.scripts.length)} come`}`} from ${other.machine_name}.`
+        ? c.has_primary
+          ? `The Primary Rig doesn't have ${all ? "them" : scripts(n)}, so ${n === 1 ? "it comes" : "they come"} from ${other.machine_name}.`
+          : `${all ? (n === 1 ? "It comes" : "They come") : `${scripts(n)} come`} from ${other.machine_name}.`
         : null,
       nowhere > 0
         ? `${nowhere === c.missing_scripts.length ? "No linked machine has them" : `No linked machine has ${nowhere} of them`}: install ${them(nowhere)} in Reaper (Extensions > ReaPack), or take ${them(nowhere)} out of the action.`
@@ -94,14 +101,16 @@ function what(c: StartupCheck): Line | null {
     return {
       text: `Reaper's startup action, ${named(c.here)}, runs ${scripts(c.missing_scripts.length)} this machine doesn't have.`,
       detail: [...c.missing_scripts, ...why].join("\n"),
-      keys: c.bringable_scripts.map((rel) => `${ROOT}/${rel}`),
-      from: other
-        ? {
-            id: other.machine_id,
-            name: other.machine_name,
-            keys: other.scripts.map((rel) => `${ROOT}/${rel}`),
-          }
-        : null,
+      // A Scripts folder that isn't one can't take files: say why rather than fail.
+      keys: c.blocked ? [] : c.bringable_scripts.map((rel) => `${ROOT}/${rel}`),
+      from:
+        other && !c.blocked
+          ? {
+              id: other.machine_id,
+              name: other.machine_name,
+              keys: other.scripts.map((rel) => `${ROOT}/${rel}`),
+            }
+          : null,
       fix: count === 1 ? "Bring it over" : "Bring them over",
     };
   }
