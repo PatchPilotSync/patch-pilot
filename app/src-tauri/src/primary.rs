@@ -1,4 +1,4 @@
-//! Keeping the Primary Rig up to date on its own (decision #145): after a
+//! Keeping the Primary Rig up to date on its own (decision #146): after a
 //! scan of the Primary machine, the scan becomes the next Primary Rig version
 //! unless Settings says to wait for Update Primary Rig. Logic lives in
 //! `patchpilot_local::golden::auto_update`.

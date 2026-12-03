@@ -135,7 +135,7 @@ Local-first with a cloud relay. Every machine works offline. The cloud only: mov
 - Taken on: first scan, before every apply, on drift acceptance, daily if changed, manually.
 - Diff chain from parent with periodic full snapshots; dedupe by hash.
 - Rollback restores user files exactly and produces a reverse checklist for software.
-- Retention: everything 30 days, then weekly/monthly. Primary Rig versions someone saved forever; ones saved automatically from the Primary machine while among the latest 10 (decision #145).
+- Retention: everything 30 days, then weekly/monthly. Primary Rig versions someone saved forever; ones saved automatically from the Primary machine while among the latest 10 (decision #146).
 
 ## 12. Conflict resolution
 

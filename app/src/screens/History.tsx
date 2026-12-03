@@ -290,7 +290,7 @@ function ScanRow({
 }
 
 /**
- * A Primary Rig version (decision #145). Versions saved on their own from the
+ * A Primary Rig version (decision #146). Versions saved on their own from the
  * Primary machine land here, so a change can be taken back: "Use this version"
  * makes an earlier one the next version again.
  */

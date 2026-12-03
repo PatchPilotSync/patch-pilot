@@ -40,7 +40,7 @@ export type Role = "main" | "other" | "later";
 export interface FirstRunAnswers {
   name: string;
   role: Role;
-  /** On the main machine: changes there update the Primary Rig on their own (decision #145). */
+  /** On the main machine: changes there update the Primary Rig on their own (decision #146). */
   autoPrimary: boolean;
   reaper: boolean;
   live: boolean;

@@ -323,7 +323,7 @@ impl Store {
     ///
     /// Versions saved automatically ([`AUTO_GOLDEN_NOTE`]) are kept only
     /// while among the latest [`KEEP_GOLDEN_VERSIONS`]: the Primary machine
-    /// can update the Primary Rig after every scan (decision #145), and each
+    /// can update the Primary Rig after every scan (decision #146), and each
     /// version is a whole manifest.
     pub fn save_golden(
         &mut self,
@@ -753,7 +753,7 @@ impl Store {
                     Some(i) => i + 1,
                     // A bundle holds only the latest few versions. When all
                     // of them come after ours, this machine fell further
-                    // behind than that: catch up (decision #145).
+                    // behind than that: catch up (decision #146).
                     None if bundle.golden[0].version > ours.info.version => 0,
                     None => {
                         // Their latest may be one of our older versions.
@@ -1506,7 +1506,7 @@ impl Store {
 const GOLDEN_ID: &str = "golden";
 
 /// Automatic Primary Rig versions are kept while among this many latest
-/// versions: the restore points for the Primary Rig itself (decision #145).
+/// versions: the restore points for the Primary Rig itself (decision #146).
 pub const KEEP_GOLDEN_VERSIONS: usize = 10;
 
 /// How the note of a version saved automatically from the Primary machine

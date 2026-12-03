@@ -94,6 +94,10 @@ pub enum ApplyError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error(
+        "{0}. Patch Pilot can't put files inside it: reconnect it or remove it, then try again."
+    )]
+    NotAFolder(String),
     #[error("no restore point {0}")]
     UnknownRestorePoint(i64),
     #[error("the saved copy of {0} is missing, so it can't be put back")]
@@ -321,6 +325,13 @@ fn apply_checked(
         if !seen.insert(&c.path) {
             return Err(ApplyError::Duplicate(c.path.clone()));
         }
+        // Before anything is saved or written: a folder on the way that is
+        // really a broken link or a file would fail half way.
+        if c.contents.is_some()
+            && let Some(why) = c.path.parent().and_then(crate::not_a_folder)
+        {
+            return Err(ApplyError::NotAFolder(why));
+        }
     }
 
     // Save every file as it is now; skip the ones already as requested.
@@ -414,6 +425,9 @@ fn write_atomic(path: &Path, contents: Option<&[u8]>) -> Result<(), ApplyError> 
     let dir = path
         .parent()
         .ok_or_else(|| ApplyError::BadPath(path.to_owned()))?;
+    if let Some(why) = crate::not_a_folder(dir) {
+        return Err(ApplyError::NotAFolder(why));
+    }
     std::fs::create_dir_all(dir).map_err(io)?;
     let name = path
         .file_name()

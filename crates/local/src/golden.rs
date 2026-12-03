@@ -89,7 +89,7 @@ const HOLD_MIN_REMOVED: usize = 20;
 /// ...and at least this share of them (in percent) isn't saved on its own.
 const HOLD_SHARE_PERCENT: usize = 20;
 
-/// Keep the Primary Rig up to date on its own (decision #145): on the Primary
+/// Keep the Primary Rig up to date on its own (decision #146): on the Primary
 /// machine, its latest scan becomes the next Primary Rig version. Only the
 /// Primary machine's own scans go in; nothing another machine sends does.
 /// Each version stays in History, so a change can be undone there.

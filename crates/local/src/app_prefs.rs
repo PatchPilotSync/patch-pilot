@@ -41,7 +41,7 @@ pub enum BothChanged {
 }
 
 /// How the Primary Rig takes changes made on the Primary machine (decision
-/// #145). Only matters on that machine.
+/// #146). Only matters on that machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PrimaryUpdates {

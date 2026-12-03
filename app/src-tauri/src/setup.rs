@@ -206,7 +206,7 @@ fn active(store: &Store, dir: &std::path::Path, this: &str) -> Result<Option<Act
         // Left over from another machine ID (a copied app-data folder).
         return Ok(None);
     }
-    // Only the latest Primary Rig versions are kept (decision #145): one
+    // Only the latest Primary Rig versions are kept (decision #146): one
     // since forgotten gives way to the latest.
     let golden = match store.golden(Some(state.golden_version)).map_err(err)? {
         Some(g) if g.info.version == state.golden_version => Some(g),

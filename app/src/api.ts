@@ -1148,6 +1148,8 @@ export interface StartupCheck {
   bringable_scripts: string[];
   /** Those of them the Primary Rig has but this machine hides (Ignore). */
   hidden_scripts: string[];
+  /** Why they can't be put in place here: a folder on the way is a broken link or a file. */
+  blocked: string | null;
   /** A linked machine that has missing scripts the Primary Rig lacks, to copy them from. */
   elsewhere: { machine_id: string; machine_name: string; scripts: string[] } | null;
   /** The Primary Rig's `Scripts/__startup.lua` is missing here or differs. */
@@ -1243,7 +1245,7 @@ export const undoPreview = (id: number) => invoke<FilePreview[]>("undo_preview",
 export const undoChange = (id: number) => invoke<HistoryView>("undo_change", { id });
 export const goBackPlan = (snapshotId: number) => invoke<GoBackPlan>("go_back_plan", { snapshotId });
 export const goBack = (snapshotId: number) => invoke<HistoryView>("go_back", { snapshotId });
-/** An earlier Primary Rig version becomes the next one again (decision #145). */
+/** An earlier Primary Rig version becomes the next one again (decision #146). */
 export const restorePrimaryVersion = (version: number) => invoke<HistoryView>("use_primary_version", { version });
 
 // Duplicate presets (decision #66); mirrors patchpilot_local::duplicates.
@@ -1325,7 +1327,7 @@ export interface AppPrefs {
   both_changed: BothChanged;
   /** Send big files linked machines need without asking. */
   send_big_files: boolean;
-  /** On the Primary machine: its scans update the Primary Rig on their own (decision #145). */
+  /** On the Primary machine: its scans update the Primary Rig on their own (decision #146). */
   primary_updates: "auto" | "manual";
 }
 

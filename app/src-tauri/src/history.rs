@@ -45,7 +45,7 @@ pub enum Entry {
         plugins: usize,
         changes: Vec<ProductChange>,
     },
-    /// A Primary Rig version (decision #145): the kept ones are its restore
+    /// A Primary Rig version (decision #146): the kept ones are its restore
     /// points, on every machine.
     Primary {
         version: u32,
