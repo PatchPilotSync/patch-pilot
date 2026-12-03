@@ -1177,6 +1177,15 @@ export interface StartupCheck {
   has_primary: boolean;
 }
 export const reaperStartup = () => invoke<StartupCheck | null>("reaper_startup");
+/** A folder Patch Pilot puts files in that links to a place that no longer exists (decision #151). */
+export interface DeadLink {
+  app: string;
+  path: string;
+  target: string;
+}
+export const deadLinks = () => invoke<DeadLink[]>("dead_links");
+/** Replace these dead links with empty folders, then rescan. Returns how many were replaced. */
+export const fixDeadLinks = (paths: string[]) => invoke<number>("fix_dead_links", { paths });
 /** SWS's settings file, of which only the startup action is shared. */
 export const SWS_INI = "S&M.ini";
 /** How a Reaper file is named in a list: its file name, or for `S&M.ini` what it holds. */

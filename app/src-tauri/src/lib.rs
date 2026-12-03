@@ -173,6 +173,8 @@ pub fn run() {
             reaper::reaper_extensions,
             reaper::fix_reaper_extension,
             reaper::reaper_startup,
+            bring::dead_links,
+            bring::fix_dead_links,
             bring::files_to_bring,
             bring::bring_files,
             bring::keep_changes_in_golden,

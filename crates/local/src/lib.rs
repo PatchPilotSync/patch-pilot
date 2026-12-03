@@ -11,6 +11,7 @@ pub mod apps;
 pub mod autosync;
 pub mod backup;
 pub mod bring;
+pub mod dead_links;
 pub mod disks;
 pub mod duplicates;
 pub mod github;
