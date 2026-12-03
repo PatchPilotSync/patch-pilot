@@ -4,6 +4,12 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
+## 0.4.79 - 2026-12-03
+
+### Fixed
+
+- **"Link offline" on a big rig.** Since 0.4.78 the Primary machine could say its list was too big for the sync service and stop syncing live. It now leaves the oldest Primary Rig versions out of what it sends when they don't fit, so the link stays online. Your other machines still get the latest Primary Rig.
+
 ## 0.4.78 - 2026-12-03
 
 ### Changed
