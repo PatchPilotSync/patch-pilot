@@ -795,7 +795,7 @@ function Diff({
             className="truncate text-xs text-dim"
             title={
               machine.golden_source
-                ? `The Primary Rig is a saved copy of this machine's setup (now v${data.golden_version}), and every other machine is measured against it. This screen shows what has changed ${here} since that copy was saved.`
+                ? `The Primary Rig is a saved copy of this machine's setup (now v${data.golden_version}), and every other machine is measured against it. Changes here are saved to it on their own after each scan, unless Settings › Primary Rig says to wait for Update Primary Rig. This screen shows what has changed ${here} since it was last saved.`
                 : `${machine.name} measured against Primary Rig v${data.golden_version}, the saved setup every machine aims for${machine.profile ? `, leaving out what the ${machine.profile.name} profile excludes` : ""}.`
             }
           >

@@ -3,10 +3,12 @@ import {
   backupView,
   lanUse,
   makeGolden,
+  setAppPrefs,
   setBackupFolder,
   setDawWatched,
   setKeepInSync,
   setSyncKind,
+  settingsView,
   syncPrefsView,
   type BackupView,
   type Overview,
@@ -24,7 +26,8 @@ import { Button, inputClass, Notice, Panel } from "./ui";
  * scan that set the app up the way this person works, instead of a list of
  * settings to find later. Each answer changes a real setting:
  * - main machine or not: the first scan becomes the Primary Rig, or the Link
- *   dialog opens to join the main machine;
+ *   dialog opens to join the main machine; on the main machine, whether its
+ *   later changes update the Primary Rig on their own (Settings › Primary Rig);
  * - DAWs: an unticked DAW stops being watched here, and its files stop syncing;
  * - how files travel: the cloud folder or GitHub repo is picked right here and
  *   keeping files in sync goes on; the home network goes on once linked;
@@ -37,6 +40,8 @@ export type Role = "main" | "other" | "later";
 export interface FirstRunAnswers {
   name: string;
   role: Role;
+  /** On the main machine: changes there update the Primary Rig on their own (decision #145). */
+  autoPrimary: boolean;
   reaper: boolean;
   live: boolean;
   method: SyncMethod | "later";
@@ -60,6 +65,7 @@ export function FirstRun({
   const [answers, setAnswers] = useState<FirstRunAnswers>({
     name: "",
     role: "main",
+    autoPrimary: true,
     reaper: true,
     live: true,
     method: "cloud",
@@ -218,6 +224,20 @@ function MachineStep({
             checked={answers.role === "main"}
             onPick={() => onChange({ role: "main" })}
           />
+          {answers.role === "main" && (
+            <div className="pl-6">
+              <ChoiceRow
+                type="checkbox"
+                icon="sync"
+                name="Keep the Primary Rig up to date on its own"
+                lines={[
+                  "New plug-ins and edited presets, templates and scripts here become the Primary Rig after each scan, and your other machines catch up. Earlier versions stay in History.",
+                ]}
+                checked={answers.autoPrimary}
+                onPick={(on) => onChange({ autoPrimary: on })}
+              />
+            </div>
+          )}
           <ChoiceRow
             group="role"
             icon="laptop"
@@ -500,7 +520,17 @@ function Summary({ answers, backup }: { answers: FirstRunAnswers; backup: Backup
   return (
     <Panel className="p-1">
       <Notice icon="search" text={`Reads your plug-ins${daws.length ? ` and ${daws.join(" and ")}` : ""}, read only.`} />
-      {answers.role === "main" && <Notice tone="ok" icon="star" text="Makes this machine your Primary Rig." />}
+      {answers.role === "main" && (
+        <Notice
+          tone="ok"
+          icon="star"
+          text={
+            answers.autoPrimary
+              ? "Makes this your Primary Rig, kept up to date on its own."
+              : "Makes this your Primary Rig. You update it by hand."
+          }
+        />
+      )}
       {(answers.role === "other" || answers.method === "lan") && (
         <Notice icon="link" text="Then links this machine to your others with a code." />
       )}
@@ -530,6 +560,12 @@ export async function applyFirstRun(
     lines.push(`${name} isn't watched here, and its files don't sync to this machine. Change it in Settings.`);
   }
   if (a.role === "main") {
+    // Automatic is the default; only a change is written.
+    const settings = await settingsView().catch(() => null);
+    const want = a.autoPrimary ? "auto" : "manual";
+    if (settings && settings.prefs.primary_updates !== want) {
+      await setAppPrefs({ ...settings.prefs, primary_updates: want });
+    }
     if (!overview.golden) {
       await makeGolden();
       lines.push("This machine is your Primary Rig. Compare measures your other machines against it.");

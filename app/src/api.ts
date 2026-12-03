@@ -1216,6 +1216,15 @@ export type HistoryEntry =
       plugins: number;
       changes: ProductChange[];
     }
+  | {
+      type: "primary";
+      version: number;
+      at: number;
+      note: string | null;
+      latest: boolean;
+      /** Plug-ins changed since the version before. */
+      changes: ProductChange[];
+    }
   | { type: "files"; id: number; at: number; label: string; undo: boolean; undone: boolean; files: FileLine[] };
 
 export interface HistoryView {
@@ -1234,6 +1243,8 @@ export const undoPreview = (id: number) => invoke<FilePreview[]>("undo_preview",
 export const undoChange = (id: number) => invoke<HistoryView>("undo_change", { id });
 export const goBackPlan = (snapshotId: number) => invoke<GoBackPlan>("go_back_plan", { snapshotId });
 export const goBack = (snapshotId: number) => invoke<HistoryView>("go_back", { snapshotId });
+/** An earlier Primary Rig version becomes the next one again (decision #145). */
+export const restorePrimaryVersion = (version: number) => invoke<HistoryView>("use_primary_version", { version });
 
 // Duplicate presets (decision #66); mirrors patchpilot_local::duplicates.
 
@@ -1314,6 +1325,8 @@ export interface AppPrefs {
   both_changed: BothChanged;
   /** Send big files linked machines need without asking. */
   send_big_files: boolean;
+  /** On the Primary machine: its scans update the Primary Rig on their own (decision #145). */
+  primary_updates: "auto" | "manual";
 }
 
 export const settingsView = () => invoke<SettingsView>("settings_view");

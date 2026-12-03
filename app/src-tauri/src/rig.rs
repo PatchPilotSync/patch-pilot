@@ -261,6 +261,7 @@ fn scan_blocking(
     emit(4, "Saving the snapshot");
     let disks_before = store.machine(&id).map(|m| m.disks).unwrap_or_default();
     let info = patchpilot_local::save_scan(&mut store, &scan.manifest).map_err(err)?;
+    crate::primary::after_scan(app, &mut store, &id, !info.unchanged);
     let _ = patchpilot_local::up_to_speed::record_check(
         patchpilot_local::app_dir(&db),
         patchpilot_local::now(),

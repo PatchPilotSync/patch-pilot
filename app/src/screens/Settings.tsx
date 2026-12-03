@@ -148,6 +148,33 @@ export function Settings({
         </div>
       </Section>
 
+      <Section
+        title="Primary Rig"
+        icon="star"
+        tip="The Primary Rig is the setup every machine is measured against, saved from your Primary machine. Each version is kept in History, where you can go back to an earlier one."
+      >
+        <Row
+          label="Update it"
+          tip="Automatically: after each scan of the Primary machine (a new plug-in, an edited preset or template), that scan becomes the next Primary Rig version, and your other machines catch up. A scan missing much of the rig at once, like a drive that wasn't plugged in, waits for you. When I press Update Primary Rig: nothing changes until you press it in Compare."
+        >
+          <Segmented<AppPrefs["primary_updates"]>
+            value={prefs.primary_updates}
+            options={[
+              ["auto", "Automatically"],
+              ["manual", "When I press Update Primary Rig"],
+            ]}
+            onChange={(primary_updates) => savePrefs({ primary_updates })}
+          />
+        </Row>
+        <p className="pb-1 text-[11px] text-dim">
+          {machines.some((m) => m.is_this_machine && m.golden_source)
+            ? prefs.primary_updates === "auto"
+              ? "This is the Primary machine: changes here become the Primary Rig on their own. History keeps earlier versions."
+              : "This is the Primary machine: press Update Primary Rig in Compare to save changes made here."
+            : "Applies when this machine is the Primary machine."}
+        </p>
+      </Section>
+
       <Section title="Look" icon="sun">
         <Row label="Text size">
           <Segmented

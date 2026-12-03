@@ -45,6 +45,18 @@ pub enum Entry {
         plugins: usize,
         changes: Vec<ProductChange>,
     },
+    /// A Primary Rig version (decision #145): the kept ones are its restore
+    /// points, on every machine.
+    Primary {
+        version: u32,
+        at: i64,
+        /// "Updated automatically from Studio PC", "Went back to v3".
+        note: Option<String>,
+        /// The newest version: what every machine aims for now.
+        latest: bool,
+        /// What changed since the version before, when that one is kept.
+        changes: Vec<ProductChange>,
+    },
     /// Files Patch Pilot changed, or put back.
     Files {
         id: i64,
@@ -144,6 +156,31 @@ pub async fn go_back(app: AppHandle, snapshot_id: i64) -> Result<HistoryView, St
     history_view(&store, &machine)
 }
 
+/// "Use this version" on a Primary Rig version: it becomes the next version
+/// again, for every machine. On the Primary machine automatic updates turn
+/// off, or its next scan would save over it; Settings turns them back on.
+#[tauri::command]
+pub async fn use_primary_version(app: AppHandle, version: u32) -> Result<HistoryView, String> {
+    let (mut store, machine, _) = context()?.ok_or(NOT_SCANNED)?;
+    let primary = store
+        .golden(None)
+        .map_err(err)?
+        .and_then(|g| g.info.source_machine_id)
+        .is_some_and(|p| p == machine);
+    patchpilot_local::golden::restore_version(&mut store, version, patchpilot_local::now())?;
+    if primary {
+        let dir = crate::sync::app_dir()?;
+        let mut prefs = patchpilot_local::app_prefs::load(&dir);
+        if prefs.primary_updates != patchpilot_local::app_prefs::PrimaryUpdates::Manual {
+            prefs.primary_updates = patchpilot_local::app_prefs::PrimaryUpdates::Manual;
+            patchpilot_local::app_prefs::save(&dir, &prefs)?;
+            let _ = app.emit("settings-changed", ());
+        }
+    }
+    crate::compare::changed_here(&app, &store);
+    history_view(&store, &machine)
+}
+
 const NOT_SCANNED: &str = "scan this machine first";
 
 /// The store, this machine's ID and the blob folder; `None` before the first
@@ -215,11 +252,46 @@ pub(crate) fn history_view(store: &Store, machine: &str) -> Result<HistoryView, 
             files: p.files.iter().map(|f| file_line(&f.path)).collect(),
         });
     }
-    // Newest first; a file change made right after a scan sorts above it.
+    let versions = store.golden_history().map_err(err)?;
+    for (i, v) in versions.iter().enumerate() {
+        let changes = match versions.get(i + 1) {
+            Some(before) => {
+                let key = (
+                    format!("golden@{}", v.version),
+                    Some(format!("golden@{}", before.version)),
+                );
+                if let Some((changes, _)) = cache.get(&key) {
+                    changes.clone()
+                } else {
+                    let plugins = |n: u32| {
+                        let id = store
+                            .golden_snapshot_id(n)
+                            .map_err(err)?
+                            .ok_or_else(|| format!("Primary Rig v{n} is gone"))?;
+                        plugins_at(store, id)
+                    };
+                    let changes = plugin_changes(&plugins(before.version)?, &plugins(v.version)?);
+                    cache.insert(key, (changes.clone(), 0));
+                    changes
+                }
+            }
+            None => Vec::new(),
+        };
+        entries.push(Entry::Primary {
+            version: v.version,
+            at: v.created_at,
+            note: v.note.clone(),
+            latest: i == 0,
+            changes,
+        });
+    }
+    // Newest first; a file change made right after a scan sorts above it,
+    // and a Primary Rig version saved from a scan above that scan.
     entries.sort_by_key(|e| {
         std::cmp::Reverse(match e {
             Entry::Scan { at, .. } => (*at, 0),
-            Entry::Files { at, .. } => (*at, 1),
+            Entry::Primary { at, .. } => (*at, 1),
+            Entry::Files { at, .. } => (*at, 2),
         })
     });
     Ok(HistoryView { entries })
@@ -379,6 +451,17 @@ mod tests {
             .save_manifest(&fewer, SnapshotReason::Scan, 300)
             .unwrap();
 
+        // The Primary Rig as first scanned, then updated with one plug-in fewer.
+        store.save_golden(&m, Some(&id), None, 150).unwrap();
+        store
+            .save_golden(
+                &fewer,
+                Some(&id),
+                Some("Updated automatically from Studio PC"),
+                310,
+            )
+            .unwrap();
+
         let view = history_view(&store, &id).unwrap();
         let kinds: Vec<_> = view
             .entries
@@ -396,13 +479,24 @@ mod tests {
                     )
                 }
                 Entry::Files { label, files, .. } => format!("{label} {}", files[0].name),
+                Entry::Primary {
+                    version,
+                    latest,
+                    changes,
+                    ..
+                } => format!(
+                    "primary v{version} latest={latest} changes={}",
+                    changes.len()
+                ),
             })
             .collect();
         assert_eq!(
             kinds,
             [
+                "primary v2 latest=true changes=1",
                 "scan first=false latest=true changes=1",
                 "Brought over 1 Reaper file Vox.RTrackTemplate",
+                "primary v1 latest=false changes=0",
                 "scan first=true latest=false changes=0",
             ]
         );

@@ -15,6 +15,7 @@ mod history;
 mod lan;
 mod layout;
 mod mac_keys;
+mod primary;
 mod realign;
 mod reaper;
 mod report;
@@ -152,6 +153,7 @@ pub fn run() {
             history::undo_change,
             history::go_back_plan,
             history::go_back,
+            history::use_primary_version,
             reaper::reaper_extras,
             reaper::restore_reapack,
             reaper::fix_reaper_folders,

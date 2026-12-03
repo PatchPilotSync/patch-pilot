@@ -5,7 +5,8 @@ use patchpilot_core::{
     Matcher, PluginFormat, PortablePath, ProfileRule, RuleAction, TargetProfile,
 };
 use patchpilot_store::{
-    GoldenImport, ImportReport, LATEST_VERSION, SnapshotReason, Store, StoreError,
+    AUTO_GOLDEN_NOTE, BUNDLE_GOLDEN_VERSIONS, GoldenImport, ImportReport, KEEP_GOLDEN_VERSIONS,
+    LATEST_VERSION, SnapshotReason, Store, StoreError,
 };
 
 fn fixture_manifest() -> Manifest {
@@ -765,6 +766,132 @@ fn golden_import_only_fast_forwards() {
     assert_eq!(
         diverged.import_bundle(&empty, None, 50).unwrap().golden,
         GoldenImport::NotInBundle
+    );
+}
+
+/// Version `n` of a rig: the fixture with its first item's version set to `n`.
+fn rig_version(n: u32) -> Manifest {
+    let mut m = fixture_manifest();
+    m.items[0].version = Some(format!("{n}.0.0"));
+    m
+}
+
+fn count(store: &Store, sql: &str) -> i64 {
+    store.connection().query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn only_the_latest_golden_versions_are_kept() {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .save_golden(&rig_version(1), Some("pc"), None, 1)
+        .unwrap();
+    // v2 added a product from the Mac: the PC stays its Primary machine.
+    store
+        .save_golden(&rig_version(2), Some("mac"), Some("Added Acme from Mac"), 2)
+        .unwrap();
+    // Then a run of automatic versions from the PC.
+    let auto = format!("{AUTO_GOLDEN_NOTE}Studio PC");
+    let total = KEEP_GOLDEN_VERSIONS as u32 + 5;
+    for n in 3..=total {
+        store
+            .save_golden(&rig_version(n), Some("pc"), Some(&auto), i64::from(n))
+            .unwrap();
+    }
+    let history = store.golden_history().unwrap();
+    let versions: Vec<u32> = history.iter().map(|v| v.version).collect();
+    // The latest ten, and v1 and v2, which weren't automatic.
+    let mut want: Vec<u32> = (total + 1 - KEEP_GOLDEN_VERSIONS as u32..=total)
+        .rev()
+        .collect();
+    want.extend([2, 1]);
+    assert_eq!(versions, want);
+    assert_eq!(
+        history[KEEP_GOLDEN_VERSIONS - 1].parent,
+        None,
+        "its parent was forgotten"
+    );
+    assert!(store.golden(Some(3)).unwrap().is_none());
+    // Their snapshots and items went with them.
+    assert_eq!(
+        count(
+            &store,
+            "SELECT count(*) FROM snapshots WHERE machine_id LIKE 'golden@%'"
+        ),
+        KEEP_GOLDEN_VERSIONS as i64 + 2
+    );
+    assert_eq!(
+        count(
+            &store,
+            "SELECT count(*) FROM items WHERE machine_id = 'golden@3'"
+        ),
+        0
+    );
+    assert_eq!(
+        store
+            .golden(Some(2))
+            .unwrap()
+            .unwrap()
+            .info
+            .source_machine_id
+            .as_deref(),
+        Some("pc")
+    );
+    assert_eq!(
+        store
+            .golden(None)
+            .unwrap()
+            .unwrap()
+            .info
+            .source_machine_id
+            .as_deref(),
+        Some("pc")
+    );
+    assert!(store.machines().unwrap().is_empty());
+}
+
+#[test]
+fn a_machine_far_behind_catches_up_from_the_latest_versions() {
+    let mut source = Store::open_in_memory().unwrap();
+    for n in 1..=8 {
+        source
+            .save_golden(&rig_version(n), Some("pc"), None, i64::from(n))
+            .unwrap();
+    }
+    let bundle = source.export_bundle(&[], Some("Studio PC"), 10).unwrap();
+    assert_eq!(bundle.golden.len(), BUNDLE_GOLDEN_VERSIONS);
+    assert_eq!(bundle.golden.last().unwrap().version, 8);
+
+    // Has v1 and v2 only: v4..v8 come over under their own numbers.
+    let mut behind = Store::open_in_memory().unwrap();
+    behind
+        .save_golden(&rig_version(1), Some("pc"), None, 1)
+        .unwrap();
+    behind
+        .save_golden(&rig_version(2), Some("pc"), None, 2)
+        .unwrap();
+    assert_eq!(
+        behind.import_bundle(&bundle, None, 20).unwrap().golden,
+        GoldenImport::Imported(vec![4, 5, 6, 7, 8])
+    );
+    let latest = behind.golden(None).unwrap().unwrap();
+    assert_eq!(latest.info.version, 8);
+    assert_eq!(latest.manifest.items, bundle.golden[4].manifest.items);
+    assert_eq!(
+        behind.import_bundle(&bundle, None, 30).unwrap().golden,
+        GoldenImport::UpToDate
+    );
+
+    // Has v6: gets v7 and v8.
+    let mut close = Store::open_in_memory().unwrap();
+    for n in 1..=6 {
+        close
+            .save_golden(&rig_version(n), Some("pc"), None, i64::from(n))
+            .unwrap();
+    }
+    assert_eq!(
+        close.import_bundle(&bundle, None, 20).unwrap().golden,
+        GoldenImport::Imported(vec![7, 8])
     );
 }
 

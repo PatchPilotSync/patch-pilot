@@ -320,9 +320,27 @@ impl Store {
     /// (`golden@<n>`, "Primary Rig v<n>"); everything else is kept. Fails with
     /// [`StoreError::GoldenUnchanged`] if its products and items equal the
     /// latest version's, so history only grows on real changes.
+    ///
+    /// Versions saved automatically ([`AUTO_GOLDEN_NOTE`]) are kept only
+    /// while among the latest [`KEEP_GOLDEN_VERSIONS`]: the Primary machine
+    /// can update the Primary Rig after every scan (decision #145), and each
+    /// version is a whole manifest.
     pub fn save_golden(
         &mut self,
         manifest: &Manifest,
+        source_machine_id: Option<&str>,
+        note: Option<&str>,
+        now: i64,
+    ) -> Result<GoldenVersionInfo> {
+        self.save_golden_numbered(manifest, None, source_machine_id, note, now)
+    }
+
+    /// [`Store::save_golden`] as version `wanted` when that is after the
+    /// latest here, so an imported version keeps its number on every machine.
+    fn save_golden_numbered(
+        &mut self,
+        manifest: &Manifest,
+        wanted: Option<u32>,
         source_machine_id: Option<&str>,
         note: Option<&str>,
         now: i64,
@@ -334,7 +352,8 @@ impl Store {
             return Err(StoreError::GoldenUnchanged(p.info.version));
         }
         let parent = parent.map(|p| p.info.version);
-        let version = parent.map_or(1, |v| v + 1);
+        let next = parent.map_or(1, |v| v + 1);
+        let version = wanted.filter(|w| *w > next).unwrap_or(next);
         let mut m = manifest.clone();
         m.machine.id = golden_machine_id(version);
         m.machine.name = golden_name(version);
@@ -349,6 +368,7 @@ impl Store {
             params![GOLDEN_ID, version, parent, snapshot.id, now, source_machine_id, note],
         )?;
         tx.commit()?;
+        self.prune_golden(KEEP_GOLDEN_VERSIONS)?;
         Ok(GoldenVersionInfo {
             version,
             parent,
@@ -356,6 +376,77 @@ impl Store {
             source_machine_id: source_machine_id.map(str::to_owned),
             note: note.map(str::to_owned),
         })
+    }
+
+    /// Forget versions saved automatically ([`AUTO_GOLDEN_NOTE`]) that are
+    /// older than the latest `keep`, with their snapshots and items. Versions
+    /// someone saved stay. The versions kept keep their Primary machine.
+    fn prune_golden(&mut self, keep: usize) -> Result<()> {
+        let versions: Vec<(u32, Option<String>)> = self
+            .conn
+            .prepare(
+                "SELECT version, note FROM golden_versions WHERE golden_id = ?1
+                 ORDER BY version DESC",
+            )?
+            .query_map([GOLDEN_ID], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let forget: Vec<u32> = versions
+            .iter()
+            .skip(keep)
+            .filter(|(_, note)| {
+                note.as_deref()
+                    .is_some_and(|n| n.starts_with(AUTO_GOLDEN_NOTE))
+            })
+            .map(|(v, _)| *v)
+            .collect();
+        if forget.is_empty() {
+            return Ok(());
+        }
+        // Read before the rows they come from go.
+        let primary = self.primary_machines()?;
+        // As in `remove_machine`: dependents first, by hand, foreign keys off.
+        self.conn.pragma_update(None, "foreign_keys", "OFF")?;
+        let result = (|| {
+            let tx = self.conn.transaction()?;
+            for (version, source) in &primary {
+                tx.execute(
+                    "UPDATE golden_versions SET source_machine_id = ?3
+                     WHERE golden_id = ?1 AND version = ?2",
+                    params![GOLDEN_ID, version, source],
+                )?;
+            }
+            for &version in &forget {
+                tx.execute(
+                    "DELETE FROM golden_versions WHERE golden_id = ?1 AND version = ?2",
+                    params![GOLDEN_ID, version],
+                )?;
+                tx.execute(
+                    "UPDATE golden_versions SET parent_version = NULL
+                     WHERE golden_id = ?1 AND parent_version = ?2",
+                    params![GOLDEN_ID, version],
+                )?;
+                let id = golden_machine_id(version);
+                for sql in [
+                    "UPDATE restore_points SET snapshot_id = NULL
+                         WHERE snapshot_id IN (SELECT id FROM snapshots WHERE machine_id = ?1)",
+                    "DELETE FROM snapshot_items
+                         WHERE snapshot_id IN (SELECT id FROM snapshots WHERE machine_id = ?1)",
+                    "DELETE FROM snapshots WHERE machine_id = ?1",
+                    "DELETE FROM dependencies
+                         WHERE asset_item_id IN (SELECT id FROM items WHERE machine_id = ?1)",
+                    "DELETE FROM items WHERE machine_id = ?1",
+                    "DELETE FROM path_maps WHERE machine_id = ?1",
+                    "DELETE FROM events WHERE machine_id = ?1",
+                    "DELETE FROM decisions WHERE machine_id = ?1",
+                    "DELETE FROM machines WHERE id = ?1",
+                ] {
+                    tx.execute(sql, [&id])?;
+                }
+            }
+            tx.commit()
+        })();
+        self.conn.pragma_update(None, "foreign_keys", "ON")?;
+        Ok(result?)
     }
 
     /// A Primary Rig version, or the latest when `version` is `None`.
@@ -454,6 +545,19 @@ impl Store {
         .transpose()
     }
 
+    /// The snapshot a Primary Rig version is stored in, to read part of it
+    /// with [`Store::snapshot_manifest_of`].
+    pub fn golden_snapshot_id(&self, version: u32) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT snapshot_id FROM golden_versions WHERE golden_id = ?1 AND version = ?2",
+                params![GOLDEN_ID, version],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// Every Primary Rig version, newest first.
     pub fn golden_history(&self) -> Result<Vec<GoldenVersionInfo>> {
         let mut stmt = self.conn.prepare(
@@ -530,7 +634,9 @@ impl Store {
                 profile_id,
             });
         }
-        for info in self.golden_history()?.into_iter().rev() {
+        let history = self.golden_history()?;
+        let recent = history.len().min(BUNDLE_GOLDEN_VERSIONS);
+        for info in history.into_iter().take(recent).rev() {
             let g = self
                 .golden_stored(Some(info.version))?
                 .expect("listed version exists");
@@ -645,6 +751,10 @@ impl Store {
                     .rposition(|g| same_content(&g.manifest, &ours.manifest))
                 {
                     Some(i) => i + 1,
+                    // A bundle holds only the latest few versions. When all
+                    // of them come after ours, this machine fell further
+                    // behind than that: catch up (decision #145).
+                    None if bundle.golden[0].version > ours.info.version => 0,
                     None => {
                         // Their latest may be one of our older versions.
                         let ours_has_theirs = self.golden_history()?.iter().any(|v| {
@@ -672,12 +782,17 @@ impl Store {
                 Some(n) => format!("{n} (imported: v{} from {from})", g.version),
                 None => format!("Imported: v{} from {from}", g.version),
             };
-            let info = self.save_golden(
+            let info = match self.save_golden_numbered(
                 &g.manifest,
+                Some(g.version),
                 g.source_machine_id.as_deref(),
                 Some(&note),
                 g.created_at,
-            )?;
+            ) {
+                // Catching up from a version already the same as ours.
+                Err(StoreError::GoldenUnchanged(_)) => continue,
+                other => other?,
+            };
             added.push(info.version);
         }
         Ok(GoldenImport::Imported(added))
@@ -1389,6 +1504,18 @@ impl Store {
 
 /// The one Primary Rig per install (`profiles` row from migration 2).
 const GOLDEN_ID: &str = "golden";
+
+/// Automatic Primary Rig versions are kept while among this many latest
+/// versions: the restore points for the Primary Rig itself (decision #145).
+pub const KEEP_GOLDEN_VERSIONS: usize = 10;
+
+/// How the note of a version saved automatically from the Primary machine
+/// starts ("Updated automatically from Studio PC").
+pub const AUTO_GOLDEN_NOTE: &str = "Updated automatically from ";
+
+/// Primary Rig versions in a bundle, newest last. Each is a whole manifest,
+/// and live sync sends a machine's bundle on every change.
+pub const BUNDLE_GOLDEN_VERSIONS: usize = 5;
 
 /// Same items and same products in use, for Primary Rig versions. The machine
 /// header, time and item paths are ignored: paths don't change what the rig
