@@ -5,6 +5,7 @@ import {
   history as loadHistory,
   undoChange,
   undoPreview,
+  restorePrimaryVersion,
   type FilePreview,
   type GoBackPlan,
   type HistoryEntry,
@@ -22,6 +23,8 @@ interface Props {
 /** One open panel at a time: an undo to confirm or a scan to go back to. */
 type Open =
   | { kind: "undo"; id: number; files: FilePreview[] }
+  | { kind: "primary"; id: number }
+  | { kind: "primary-details"; id: number }
   | { kind: "back"; id: number; plan: GoBackPlan }
   | { kind: "details"; id: number };
 
@@ -65,9 +68,11 @@ export function History({ refreshKey, onError }: Props) {
     <div className="flex flex-col pb-6">
       <header className="border-b border-line px-4 py-2.5">
         <h1 className="text-sm font-semibold">History</h1>
-        <p className="text-xs text-dim">
-          Scans that found a change, and every file Patch Pilot changed here. Files go back exactly; plug-ins are
-          listed for you to change, never uninstalled.
+        <p
+          className="text-xs text-dim"
+          title="Files go back exactly; plug-ins are listed for you to change, never uninstalled. The latest Primary Rig versions are kept too, so an earlier one can be used again."
+        >
+          Scans that found a change, Primary Rig versions, and every file Patch Pilot changed here.
         </p>
       </header>
       {view.entries.length === 0 && (
@@ -85,9 +90,31 @@ export function History({ refreshKey, onError }: Props) {
           <Label className="px-4 pb-1 pt-4">{day}</Label>
           <Panel divided className="mx-3">
             {entries.map((e) => {
+              if (e.type === "primary") {
+                const isOpen = open !== null && open.id === e.version && open.kind.startsWith("primary");
+                return (
+                  <div key={`p${e.version}`}>
+                    <PrimaryRow
+                      e={e}
+                      busy={busy}
+                      open={isOpen ? open : null}
+                      onToggle={() =>
+                        setOpen(isOpen && open?.kind === "primary-details" ? null : { kind: "primary-details", id: e.version })
+                      }
+                      onAsk={() => setOpen({ kind: "primary", id: e.version })}
+                      onConfirm={() => run(() => restorePrimaryVersion(e.version))}
+                      onCancel={() => setOpen(null)}
+                    />
+                  </div>
+                );
+              }
               const key = e.type === "scan" ? `s${e.snapshot_id}` : `f${e.id}`;
               const id = e.type === "scan" ? e.snapshot_id : e.id;
-              const isOpen = open !== null && open.id === id && (e.type === "scan") === (open.kind !== "undo");
+              const isOpen =
+                open !== null &&
+                open.id === id &&
+                !open.kind.startsWith("primary") &&
+                (e.type === "scan") === (open.kind !== "undo");
               return (
                 <div key={key}>
                   {e.type === "scan" ? (
@@ -258,6 +285,84 @@ function ScanRow({
         <ChangeGroups changes={e.changes} />
       )}
       {open?.kind === "back" && <GoBackPanel plan={open.plan} busy={busy} onConfirm={onConfirm} onCancel={onCancel} />}
+    </>
+  );
+}
+
+/**
+ * A Primary Rig version (decision #146). Versions saved on their own from the
+ * Primary machine land here, so a change can be taken back: "Use this version"
+ * makes an earlier one the next version again.
+ */
+function PrimaryRow({
+  e,
+  busy,
+  open,
+  onToggle,
+  onAsk,
+  onConfirm,
+  onCancel,
+}: {
+  e: Extract<HistoryEntry, { type: "primary" }>;
+  busy: boolean;
+  open: Open | null;
+  onToggle: () => void;
+  onAsk: () => void;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const what = e.changes.length > 0 ? ` · ${summary(e.changes)}` : "";
+  const title = `Primary Rig v${e.version}${what}`;
+  return (
+    <>
+      <Row
+        icon="star"
+        tone="accent"
+        title={
+          e.changes.length > 0 ? (
+            <button onClick={onToggle} className="hover:underline" aria-expanded={open?.kind === "primary-details"}>
+              {title}
+            </button>
+          ) : (
+            title
+          )
+        }
+        sub={`${e.note ?? "Saved"} · ${time(e.at)}`}
+        right={
+          e.latest ? (
+            <span className="text-xs text-dim" title="The latest Primary Rig version: what every machine aims for now.">
+              Now
+            </span>
+          ) : (
+            <Button
+              variant="quiet"
+              disabled={busy}
+              onClick={onAsk}
+              title="Makes this version the Primary Rig again, for every machine. Nothing is installed or removed; machines are just measured against it."
+            >
+              Use this version…
+            </Button>
+          )
+        }
+      />
+      {open?.kind === "primary-details" && <ChangeGroups changes={e.changes} />}
+      {open?.kind === "primary" && (
+        <div className="mb-2 ml-[46px] mr-4 rounded-md border border-line bg-canvas px-3 py-2 text-xs">
+          <p className="font-medium">Make v{e.version} the Primary Rig again?</p>
+          <p className="mt-1 text-dim">
+            Every machine is then measured against it. If this is the Primary machine, its automatic updates turn off
+            so the next scan doesn't save over it; turn them back on in Settings.
+          </p>
+          <div className="mt-2 flex justify-end gap-2">
+            <Button variant="quiet" onClick={onCancel}>
+              Cancel
+            </Button>
+            <Button disabled={busy} onClick={onConfirm}>
+              Use v{e.version}
+            </Button>
+          </div>
+        </div>
+      )}
     </>
   );
 }

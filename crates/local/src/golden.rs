@@ -69,6 +69,99 @@ pub fn update_from(
         .map_err(err)
 }
 
+/// What [`auto_update`] did after a scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AutoUpdate {
+    /// No Primary Rig yet, or this machine isn't the Primary machine.
+    NotPrimary,
+    /// The Primary Rig already matches this machine's latest scan.
+    Unchanged,
+    /// The scan is now this Primary Rig version.
+    Saved(GoldenVersionInfo),
+    /// The scan lacks so much of the Primary Rig that it looks like a drive
+    /// that wasn't plugged in or a scan that went wrong, not a choice: left
+    /// for Update Primary Rig. `removed` products of `of`.
+    Held { removed: usize, of: usize },
+}
+
+/// A scan that lacks at least this many of the Primary Rig's products...
+const HOLD_MIN_REMOVED: usize = 20;
+/// ...and at least this share of them (in percent) isn't saved on its own.
+const HOLD_SHARE_PERCENT: usize = 20;
+
+/// Keep the Primary Rig up to date on its own (decision #146): on the Primary
+/// machine, its latest scan becomes the next Primary Rig version. Only the
+/// Primary machine's own scans go in; nothing another machine sends does.
+/// Each version stays in History, so a change can be undone there.
+pub fn auto_update(store: &mut Store, this: &str, now: i64) -> Result<AutoUpdate, String> {
+    let Some(golden) = store.golden(None).map_err(err)? else {
+        return Ok(AutoUpdate::NotPrimary);
+    };
+    if golden.info.source_machine_id.as_deref() != Some(this) {
+        return Ok(AutoUpdate::NotPrimary);
+    }
+    let Some(scan) = store.latest_manifest(this).map_err(err)? else {
+        return Ok(AutoUpdate::NotPrimary);
+    };
+    let had = used_products(&golden.manifest);
+    let has = used_products(&scan);
+    let removed = had.difference(&has).count();
+    if removed >= HOLD_MIN_REMOVED && removed * 100 >= had.len() * HOLD_SHARE_PERCENT {
+        return Ok(AutoUpdate::Held {
+            removed,
+            of: had.len(),
+        });
+    }
+    let note = format!(
+        "{}{}",
+        patchpilot_store::AUTO_GOLDEN_NOTE,
+        scan.machine.name
+    );
+    match store.save_golden(&scan, Some(this), Some(&note), now) {
+        Ok(info) => Ok(AutoUpdate::Saved(info)),
+        Err(patchpilot_store::StoreError::GoldenUnchanged(_)) => Ok(AutoUpdate::Unchanged),
+        Err(e) => Err(err(e)),
+    }
+}
+
+/// Products some item of `m` belongs to.
+fn used_products(m: &patchpilot_core::Manifest) -> BTreeSet<&str> {
+    m.items
+        .iter()
+        .filter_map(|i| i.product_id.as_ref().map(|p| p.0.as_str()))
+        .collect()
+}
+
+/// History's "Use this version": an earlier Primary Rig version becomes the
+/// next one again. The Primary machine stays the one it is now.
+pub fn restore_version(
+    store: &mut Store,
+    version: u32,
+    now: i64,
+) -> Result<GoldenVersionInfo, String> {
+    let latest = store
+        .golden(None)
+        .map_err(err)?
+        .ok_or("there's no Primary Rig yet")?;
+    let old = store
+        .golden(Some(version))
+        .map_err(err)?
+        .filter(|g| g.info.version == version)
+        .ok_or_else(|| format!("Primary Rig v{version} is no longer kept"))?;
+    let note = format!("Went back to v{version}");
+    match store.save_golden(
+        &old.manifest,
+        latest.info.source_machine_id.as_deref(),
+        Some(&note),
+        now,
+    ) {
+        Err(patchpilot_store::StoreError::GoldenUnchanged(v)) => {
+            Err(format!("Primary Rig v{v} already matches v{version}"))
+        }
+        r => r.map_err(err),
+    }
+}
+
 /// [`suggestion_key`]s the user ignored, on this or any linked machine.
 pub fn ignored_keys(store: &Store) -> Result<BTreeSet<String>, String> {
     Ok(store
@@ -250,6 +343,88 @@ mod tests {
         assert_eq!(alerts.len(), 1, "{alerts:?}");
         assert_eq!(alerts[0].title(), "Studio PC drifted from the Primary Rig");
         assert!(check_alerts(&store, app, this).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_primary_machine_updates_the_primary_rig_on_its_own() {
+        let (mut store, studio) = studio_store();
+        let id = studio.machine.id.clone();
+        assert_eq!(
+            auto_update(&mut store, &id, 2).unwrap(),
+            AutoUpdate::Unchanged
+        );
+
+        // A plug-in updated on the studio: the next version, from the studio.
+        let mut later = studio.clone();
+        later.items[0].version = Some("9.9.9".into());
+        later.generated_at += 10;
+        crate::save_scan(&mut store, &later).unwrap();
+        let AutoUpdate::Saved(v) = auto_update(&mut store, &id, 3).unwrap() else {
+            panic!("expected a new version");
+        };
+        assert_eq!(v.version, 2);
+        assert_eq!(v.source_machine_id.as_deref(), Some(id.as_str()));
+        assert_eq!(
+            v.note.as_deref(),
+            Some("Updated automatically from Studio PC")
+        );
+        assert_eq!(
+            auto_update(&mut store, &id, 4).unwrap(),
+            AutoUpdate::Unchanged
+        );
+
+        // Another machine's scan never goes in.
+        let laptop = laptop_with_delay();
+        crate::save_scan(&mut store, &laptop).unwrap();
+        assert_eq!(
+            auto_update(&mut store, &laptop.machine.id, 5).unwrap(),
+            AutoUpdate::NotPrimary
+        );
+        assert_eq!(store.golden(None).unwrap().unwrap().info.version, 2);
+
+        // And going back puts v1's contents in v3, the studio still Primary.
+        let v3 = restore_version(&mut store, 1, 6).unwrap();
+        assert_eq!(v3.version, 3);
+        assert_eq!(v3.note.as_deref(), Some("Went back to v1"));
+        assert_eq!(v3.source_machine_id.as_deref(), Some(id.as_str()));
+        let g = store.golden(None).unwrap().unwrap();
+        assert_eq!(g.manifest.items[0].version, studio.items[0].version);
+        assert!(restore_version(&mut store, 1, 7).is_err());
+    }
+
+    #[test]
+    fn a_scan_missing_much_of_the_rig_is_held() {
+        let mut big = load("parity/score/golden.json");
+        let template = big.items[0].clone();
+        let product = big.products[0].clone();
+        for n in 0..40 {
+            let mut item = template.clone();
+            item.product_id = Some(ProductId(format!("extra-{n}")));
+            big.items.push(item);
+            let mut p = product.clone();
+            p.canonical_id = ProductId(format!("extra-{n}"));
+            big.products.push(p);
+        }
+        let mut store = Store::open_in_memory().unwrap();
+        crate::save_scan(&mut store, &big).unwrap();
+        let id = big.machine.id.clone();
+        store.save_golden(&big, Some(&id), None, 1).unwrap();
+
+        // A drive with 30 of them wasn't plugged in.
+        let mut missing = big.clone();
+        let gone: BTreeSet<String> = (0..30).map(|n| format!("extra-{n}")).collect();
+        missing
+            .items
+            .retain(|i| !i.product_id.as_ref().is_some_and(|p| gone.contains(&p.0)));
+        missing.generated_at += 10;
+        crate::save_scan(&mut store, &missing).unwrap();
+        let AutoUpdate::Held { removed, of } = auto_update(&mut store, &id, 2).unwrap() else {
+            panic!("expected it held");
+        };
+        assert!(removed >= HOLD_MIN_REMOVED, "{removed} of {of}");
+        assert_eq!(store.golden(None).unwrap().unwrap().info.version, 1);
+        // Update Primary Rig still saves it when asked.
+        assert_eq!(update_from(&mut store, &id, 3).unwrap().version, 2);
     }
 
     #[test]

@@ -58,7 +58,7 @@ const STEPS: Step[] = [
   },
   {
     title: "The Primary Rig",
-    body: "Your ideal setup, made from your best machine. Every other machine is measured against it, and each version is kept.",
+    body: "Your ideal setup, made from your main machine. It keeps itself up to date: a plug-in you add or a preset you edit there becomes part of it after the next scan, and your other machines catch up. Earlier versions stay in History, and Settings can make updates manual.",
     art: <GoldenArt />,
   },
   {

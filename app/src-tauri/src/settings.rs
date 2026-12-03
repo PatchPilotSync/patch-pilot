@@ -61,7 +61,7 @@ fn view(app: &AppHandle) -> SettingsView {
 }
 
 /// The store and this machine's ID, once it has been scanned.
-fn daws_store() -> Option<(patchpilot_store::Store, String)> {
+pub(crate) fn daws_store() -> Option<(patchpilot_store::Store, String)> {
     let db = crate::rig::db_path().ok().filter(|d| d.exists())?;
     let id = patchpilot_store::read_machine_id(patchpilot_local::app_dir(&db)).ok()??;
     Some((crate::rig::open(&db).ok()?, id))
@@ -153,10 +153,16 @@ pub fn set_app_prefs(app: AppHandle, prefs: AppPrefs) -> Result<SettingsView, St
     let handle = app.clone();
     // A new rule for files changed on two machines settles those waiting.
     let look = before.both_changed != prefs.both_changed;
+    let catch_up = before.primary_updates != prefs.primary_updates
+        && prefs.primary_updates == app_prefs::PrimaryUpdates::Auto;
     std::thread::spawn(move || {
         prune_restore_points(&handle);
         if look {
             crate::autosync::look(&handle);
+        }
+        // Back to automatic: the Primary Rig takes what changed meanwhile.
+        if catch_up {
+            crate::primary::now(&handle);
         }
     });
     Ok(view(&app))

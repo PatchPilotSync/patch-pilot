@@ -40,6 +40,19 @@ pub enum BothChanged {
     Ask,
 }
 
+/// How the Primary Rig takes changes made on the Primary machine (decision
+/// #146). Only matters on that machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrimaryUpdates {
+    /// After each scan of the Primary machine, the scan becomes the next
+    /// Primary Rig version on its own. Earlier versions stay in History.
+    #[default]
+    Auto,
+    /// Only when the user presses Update Primary Rig.
+    Manual,
+}
+
 /// Hours of the day (local time, 0-23) when no notification shows. `from`
 /// may be after `to`, e.g. 22 to 8 overnight; equal hours mean none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +100,8 @@ pub struct AppPrefs {
     /// Send big files linked machines need through the cloud folder without
     /// asking, while they fit [`crate::transfer::AUTO_SEND_BYTES`].
     pub send_big_files: bool,
+    /// On the Primary machine: keep the Primary Rig up to date on its own.
+    pub primary_updates: PrimaryUpdates,
 }
 
 impl Default for AppPrefs {
@@ -102,6 +117,7 @@ impl Default for AppPrefs {
             restore_days: None,
             both_changed: BothChanged::Newest,
             send_big_files: true,
+            primary_updates: PrimaryUpdates::Auto,
         }
     }
 }
