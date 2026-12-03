@@ -4,6 +4,16 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
+## 0.4.82 - 2026-12-03
+
+### New
+
+- **Open a preset folder from its icon.** On This machine > Advanced > Preset folders, click a folder's little icon to open it in Explorer or Finder. Hover over it to see the full path, which tells folders with the same name apart.
+
+### Fixed
+
+- **Sync that downloads everything and then starts over.** On a Mac where Reaper's Scripts, Themes, FX Chains or template folders were links to a place that no longer exists (for example an old Dropbox folder), synced files had nowhere to land, so every sync fetched them again. This machine now says which folders are dead links, and one button, **Make them real folders**, swaps each for an empty folder. The link pointed at nothing, so nothing is lost, and the files arrive with the next sync.
+
 ## 0.4.81 - 2026-12-03
 
 ### Fixed

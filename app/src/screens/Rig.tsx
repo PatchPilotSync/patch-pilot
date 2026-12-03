@@ -24,6 +24,7 @@ import {
 import { DiskBar, DiskList, DiskSummary, headlineDisk, LowDiskNotice } from "../Disks";
 import { ReaperExtensionsNotice } from "../ReaperExtensions";
 import { ReaperStartupNotice } from "../ReaperStartup";
+import { DeadLinksNotice } from "../DeadLinks";
 import { Duplicates } from "../Duplicates";
 import { RigNameInput } from "../RigName";
 import { useShell } from "../shell";
@@ -208,6 +209,7 @@ export function Rig({
         <BigFiles onError={() => {}} compact only="asks" />
         <LowDiskNotice disks={machine.disks} os={machine.os} />
         <ReaperExtensionsNotice onError={onError} />
+        <DeadLinksNotice onError={onError} />
         <ReaperStartupNotice onError={onError} />
       </Panel>
 

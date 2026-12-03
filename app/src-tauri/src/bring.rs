@@ -403,3 +403,46 @@ fn profiles(
 }
 
 type Fetched = (String, Vec<u8>);
+
+/// Folders Patch Pilot puts files in that are links to places that no longer
+/// exist (decision #146): files synced or brought over there have nowhere
+/// to land. Empty before this machine's first scan.
+#[tauri::command]
+pub async fn dead_links() -> Result<Vec<patchpilot_local::dead_links::DeadLink>, String> {
+    let db = db_path()?;
+    if !db.exists() {
+        return Ok(Vec::new());
+    }
+    let Ok(this) = this_machine() else {
+        return Ok(Vec::new());
+    };
+    let path_map = match open(&db)?.machine(&this) {
+        Ok(m) => m.path_map,
+        Err(_) => return Ok(Vec::new()),
+    };
+    let dirs = patchpilot_local::dead_links::app_dirs(&path_map);
+    Ok(patchpilot_local::dead_links::find(&dirs))
+}
+
+/// Replace these dead links with empty folders, then rescan so the files
+/// meant for them are offered again and sync places them.
+#[tauri::command]
+pub async fn fix_dead_links(
+    app: AppHandle,
+    scanning: State<'_, Scanning>,
+    paths: Vec<String>,
+) -> Result<usize, String> {
+    let fixed = patchpilot_local::dead_links::fix(&paths)?;
+    if fixed > 0 && scanning.start() {
+        let rescanned = tauri::async_runtime::spawn_blocking({
+            let app = app.clone();
+            move || crate::rig::rescan_quietly(&app)
+        })
+        .await;
+        scanning.finish();
+        rescanned.map_err(|e| e.to_string())??;
+        let _ = app.emit("data-changed", ());
+        crate::sync::nudge(&app);
+    }
+    Ok(fixed)
+}
