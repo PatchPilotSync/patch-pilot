@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
-use patchpilot_core::{Confidence, ItemKind, Manifest, PluginFormat};
+use patchpilot_core::{
+    Confidence, ItemKind, Manifest, PluginFormat, PortablePath, Product, ProductId,
+};
 use patchpilot_parity::inventory;
 
 fn load(rel: &str) -> Manifest {
@@ -76,4 +78,51 @@ fn newest_version_best_confidence_unknown_vendor_last() {
     let last = inv.vendors.last().unwrap();
     assert_eq!(last.vendor, "");
     assert_eq!(last.products[0].name, "Mystery");
+}
+
+#[test]
+fn preset_folders_carry_their_full_path_on_the_machine() {
+    let mut m = load("parity/plan/golden.json");
+    m.machine
+        .path_map
+        .roots
+        .insert("PRESETS_USER".into(), r"C:\Users\sam\Documents".into());
+    let template = m.items[0].clone();
+    let folder = |id: &str, path: PortablePath| {
+        let mut item = template.clone();
+        item.kind = ItemKind::Folder;
+        item.format = None;
+        item.version = None;
+        item.product_id = Some(ProductId(id.into()));
+        item.path = path;
+        item.size = Some(1024);
+        item
+    };
+    for (id, path) in [
+        (
+            "presets/component-a",
+            PortablePath::logical("PRESETS_USER", "Acme/Component"),
+        ),
+        (
+            "presets/component-b",
+            PortablePath::logical("NOT_MAPPED_HERE", "Other/Component"),
+        ),
+    ] {
+        m.products.push(Product {
+            canonical_id: ProductId(id.into()),
+            vendor: String::new(),
+            name: "Component presets".into(),
+        });
+        m.items.push(folder(id, path));
+    }
+
+    let inv = inventory(&m);
+    let paths: Vec<_> = inv.presets.iter().map(|p| p.path.as_deref()).collect();
+    assert_eq!(
+        paths,
+        [Some(r"C:\Users\sam\Documents\Acme\Component"), None]
+    );
+    // The UI reads `path` as optional, so it's left out rather than null.
+    let json = serde_json::to_value(&inv.presets[1]).unwrap();
+    assert!(json.get("path").is_none(), "{json}");
 }

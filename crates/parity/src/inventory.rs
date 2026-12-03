@@ -34,6 +34,11 @@ pub struct PresetRow {
     pub vendor: String,
     /// Bytes in the folder.
     pub size: Option<u64>,
+    /// The folder's full path on the machine the manifest came from, so the
+    /// app can show it in Finder or Explorer there. Left out when the path's
+    /// root isn't mapped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -165,6 +170,7 @@ pub fn inventory_of(m: &Manifest) -> Inventory {
                     name: product.map_or_else(|| path_label(&item.path), |p| p.name.clone()),
                     vendor: product.map(|p| p.vendor.clone()).unwrap_or_default(),
                     size: item.size,
+                    path: m.machine.path_map.resolve(&item.path),
                 });
             }
             ItemKind::DawAsset if is_template(item) => {
