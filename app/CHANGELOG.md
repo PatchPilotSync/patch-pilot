@@ -4,6 +4,12 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
+## 0.4.76 - 2026-12-03
+
+### Fixed
+
+- **Reaper's startup action notice can bring over scripts the Primary Rig doesn't have yet.** When a script your startup action runs is missing here and the saved Primary Rig is older than that script, Patch Pilot now copies it from the linked machine that has it (your Primary machine, usually) instead of saying nobody has it.
+
 ## 0.4.75 - 2026-12-02
 
 ### Fixed

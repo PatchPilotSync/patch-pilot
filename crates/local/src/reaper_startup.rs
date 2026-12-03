@@ -47,12 +47,51 @@ pub struct StartupCheck {
     /// Those of them the Primary Rig has but this machine's ignores leave
     /// out. Filled by [`StartupCheck::note_hidden`].
     pub hidden_scripts: Vec<String>,
+    /// Another linked machine whose latest scan has missing scripts that
+    /// the Primary Rig lacks: they can be copied from it. Filled by
+    /// [`StartupCheck::note_elsewhere`].
+    pub elsewhere: Option<ScriptSource>,
     pub startup_script_differs: bool,
     /// There is a Primary Rig to bring files from (and this isn't it).
     pub has_primary: bool,
 }
 
+/// A linked machine to copy missing startup scripts from. Mirrored in
+/// `app/src/api.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ScriptSource {
+    pub machine_id: String,
+    pub machine_name: String,
+    /// The missing scripts it has, as `missing_scripts` spells them.
+    pub scripts: Vec<String>,
+}
+
 impl StartupCheck {
+    /// The missing scripts the Primary Rig can't supply and that aren't
+    /// hidden here: the ones to look for on other machines.
+    pub fn unsourced(&self) -> Vec<String> {
+        self.missing_scripts
+            .iter()
+            .filter(|r| !self.bringable_scripts.contains(r) && !self.hidden_scripts.contains(r))
+            .cloned()
+            .collect()
+    }
+
+    /// Take the first of `found` (other machines, with which of
+    /// [`StartupCheck::unsourced`] each has, best first) as the place to
+    /// copy those scripts from.
+    pub fn note_elsewhere(&mut self, found: Vec<(patchpilot_core::MachineInfo, Vec<String>)>) {
+        let wanted = self.unsourced();
+        self.elsewhere = found.into_iter().find_map(|(m, have)| {
+            let scripts: Vec<String> = have.into_iter().filter(|r| wanted.contains(r)).collect();
+            (!scripts.is_empty()).then_some(ScriptSource {
+                machine_id: m.id,
+                machine_name: m.name,
+                scripts,
+            })
+        });
+    }
+
     /// Name the missing scripts that `whole`, the Primary Rig before this
     /// machine's profile and ignores narrowed it, has: those are hidden
     /// here, not absent from the Primary Rig.
@@ -152,6 +191,7 @@ pub fn check(dir: &Path, os: Os, primary: Option<&Manifest>) -> StartupCheck {
         missing_scripts,
         bringable_scripts,
         hidden_scripts: Vec::new(),
+        elsewhere: None,
         startup_script_differs,
         has_primary: primary.is_some(),
     }
@@ -166,19 +206,20 @@ mod tests {
                       ACT 0 0 \"bb\" \"Custom: Other\" 40044\n\
                       SCR 4 0 RS1 \"Custom: folder.lua\" \"nvk/folder.lua\"\n";
 
+    fn pc_info(id: &str) -> MachineInfo {
+        MachineInfo {
+            id: id.into(),
+            name: "PC".into(),
+            os: Os::Windows,
+            os_version: None,
+            arch: patchpilot_core::Arch::X86_64,
+            path_map: PathMap::new(Os::Windows),
+            disks: Vec::new(),
+        }
+    }
+
     fn primary(files: &[(&str, &[u8])]) -> Manifest {
-        let mut m = Manifest::new(
-            MachineInfo {
-                id: "pc".into(),
-                name: "PC".into(),
-                os: Os::Windows,
-                os_version: None,
-                arch: patchpilot_core::Arch::X86_64,
-                path_map: PathMap::new(Os::Windows),
-                disks: Vec::new(),
-            },
-            0,
-        );
+        let mut m = Manifest::new(pc_info("pc"), 0);
         m.items = files
             .iter()
             .map(|(rel, shared)| patchpilot_core::Item {
@@ -295,6 +336,26 @@ mod tests {
         c.note_hidden(&pc);
         assert!(c.bringable_scripts.is_empty());
         assert_eq!(c.hidden_scripts, ["Scripts/nvk/folder.lua"]);
+        assert!(c.unsourced().is_empty());
+    }
+
+    /// Joshua's Mac, 2026-12-02: the Primary Rig's version lacked the nvk
+    /// scripts JMD_Startup runs, though his PC (the Primary machine) has them.
+    #[test]
+    fn scripts_the_primary_rig_lacks_can_come_from_a_machine_that_has_them() {
+        let sws = reaper_startup::view_for("_aa");
+        let mac = here(Some("[Misc]\nGlobalStartupAction=_aa\n"), false);
+        let pc = primary(&[("S&M.ini", &sws)]);
+        let mut c = check(mac.path(), Os::Macos, Some(&pc));
+        assert_eq!(c.unsourced(), ["Scripts/nvk/folder.lua"]);
+        let machine = |id: &str| pc_info(id);
+        c.note_elsewhere(vec![
+            (machine("laptop"), vec!["Scripts/other.lua".to_owned()]),
+            (machine("pc"), vec!["Scripts/nvk/folder.lua".to_owned()]),
+        ]);
+        let from = c.elsewhere.unwrap();
+        assert_eq!(from.machine_id, "pc");
+        assert_eq!(from.scripts, ["Scripts/nvk/folder.lua"]);
     }
 
     #[test]

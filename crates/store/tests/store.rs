@@ -1132,3 +1132,43 @@ fn a_removed_machine_stays_out_until_it_scans_again() {
     );
     assert_eq!(store.machines().unwrap().len(), 2);
 }
+
+#[test]
+fn finds_which_machines_hold_files() {
+    let mut store = Store::open_in_memory().unwrap();
+    let pc = fixture_manifest();
+    store
+        .save_manifest(&pc, SnapshotReason::FirstScan, 1)
+        .unwrap();
+    let mut mac = fixture_manifest();
+    mac.machine.id = "mac".into();
+    mac.machine.name = "Mac".into();
+    mac.items.retain(
+        |i| !matches!(&i.path, PortablePath::Logical { root, .. } if root == "REAPER_RESOURCES"),
+    );
+    store
+        .save_manifest(&mac, SnapshotReason::FirstScan, 1)
+        .unwrap();
+    // A Primary Rig version holds it too, but isn't a machine.
+    store
+        .save_golden(&pc, Some(&pc.machine.id), None, 2)
+        .unwrap();
+
+    let wanted = vec![
+        "effects/ACME/Gate.jsfx".to_owned(),
+        "Scripts/none.lua".to_owned(),
+    ];
+    let found = store
+        .machines_with_files("REAPER_RESOURCES", &wanted, Some("mac"))
+        .unwrap();
+    let got: Vec<_> = found
+        .iter()
+        .map(|(m, r)| (m.id.as_str(), r.clone()))
+        .collect();
+    assert_eq!(got, [(pc.machine.id.as_str(), vec![wanted[0].clone()])]);
+    // Leaving the machine that has it out finds nothing.
+    let found = store
+        .machines_with_files("REAPER_RESOURCES", &wanted, Some(&pc.machine.id))
+        .unwrap();
+    assert!(found.is_empty());
+}

@@ -996,6 +996,55 @@ impl Store {
         ids.iter().map(|id| self.machine(id)).collect()
     }
 
+    /// Which of the files at `rels` below the logical `root` each machine's
+    /// latest scan holds with a fingerprint, for every machine with scans
+    /// (not Primary Rig versions) but `except`. Paths compare without case.
+    /// Machines holding none of them are left out; the rest come with the
+    /// `rels` they have, spelled as asked, most first, then by name.
+    pub fn machines_with_files(
+        &self,
+        root: &str,
+        rels: &[String],
+        except: Option<&str>,
+    ) -> Result<Vec<(MachineInfo, Vec<String>)>> {
+        if rels.is_empty() {
+            return Ok(Vec::new());
+        }
+        let wanted: HashMap<String, &String> = rels.iter().map(|r| (r.to_lowercase(), r)).collect();
+        let mut out = Vec::new();
+        for machine in self.machines()? {
+            if Some(machine.id.as_str()) == except {
+                continue;
+            }
+            let Some((snapshot, _)) = self.latest_snapshot(&machine.id)? else {
+                continue;
+            };
+            let marks = vec!["?"; wanted.len()].join(", ");
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT i.path_rel FROM snapshot_items s JOIN items i ON i.id = s.item_id
+                 WHERE s.snapshot_id = ? AND i.path_root = ? AND i.content_hash IS NOT NULL
+                   AND lower(i.path_rel) IN ({marks})"
+            ))?;
+            let args: Vec<Value> = [Value::Integer(snapshot), Value::Text(root.to_owned())]
+                .into_iter()
+                .chain(wanted.keys().map(|k| Value::Text(k.clone())))
+                .collect();
+            let mut found: Vec<String> = stmt
+                .query_map(params_from_iter(args), |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+                .into_iter()
+                .filter_map(|rel| wanted.get(&rel.to_lowercase()).map(|r| (*r).clone()))
+                .collect();
+            found.sort();
+            found.dedup();
+            if !found.is_empty() {
+                out.push((machine, found));
+            }
+        }
+        out.sort_by(|(a, x), (b, y)| y.len().cmp(&x.len()).then_with(|| a.name.cmp(&b.name)));
+        Ok(out)
+    }
+
     /// Every target profile, built-ins first, then by name.
     pub fn target_profiles(&self) -> Result<Vec<StoredProfile>> {
         let rows: Vec<(String, bool)> = self

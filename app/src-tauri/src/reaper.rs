@@ -208,15 +208,17 @@ pub async fn reaper_startup() -> Result<Option<StartupCheck>, String> {
     let db = db_path()?;
     let mut primary = None;
     let mut whole = None;
-    if let (Some(id), true) = (this_machine(&db)?, db.exists()) {
-        let store = open(&db)?;
+    let mut store = None;
+    let this = this_machine(&db)?;
+    if let (Some(id), true) = (&this, db.exists()) {
+        let store = store.insert(open(&db)?);
         let syncs = patchpilot_local::sync_prefs::load(&crate::sync::app_dir()?)
             .syncs("reaper/startup-action");
         if let Some(golden) = store.golden(None).map_err(err)?
             && syncs
             && golden.info.source_machine_id.as_deref() != Some(id.as_str())
         {
-            let profile = store.target_for(&id).map_err(err)?;
+            let profile = store.target_for(id).map_err(err)?;
             primary = Some(patchpilot_parity::apply_profile(&golden.manifest, &profile));
             whole = Some(golden.manifest);
         }
@@ -224,6 +226,21 @@ pub async fn reaper_startup() -> Result<Option<StartupCheck>, String> {
     let mut check = reaper_startup::check(&dir, os, primary.as_ref());
     if let Some(whole) = &whole {
         check.note_hidden(whole);
+    }
+    // Scripts the Primary Rig can't supply (its version may be older than
+    // the scripts) can come from a linked machine that has them.
+    let unsourced = check.unsourced();
+    if let Some(store) = &store
+        && !unsourced.is_empty()
+    {
+        let found = store
+            .machines_with_files(
+                patchpilot_parity::reaper::REAPER_RESOURCES,
+                &unsourced,
+                this.as_deref(),
+            )
+            .map_err(err)?;
+        check.note_elsewhere(found);
     }
     Ok(Some(check))
 }

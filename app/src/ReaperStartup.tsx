@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { bringFiles, reaperStartup, type StartupAction, type StartupCheck } from "./api";
+import {
+  bringFiles,
+  reaperStartup,
+  type StartupAction,
+  type StartupCheck,
+} from "./api";
 import { bringSummary } from "./bring";
 import { Button, Notice } from "./ui";
 
@@ -15,9 +20,22 @@ function named(a: StartupAction): string {
 const scripts = (n: number) => `${n} script${n === 1 ? "" : "s"}`;
 
 /** The line, and the files its fix brings over from the Primary Rig (none on the Primary Rig itself). */
-function what(c: StartupCheck): { text: string; detail: string | null; keys: string[]; fix: string } | null {
+interface Line {
+  text: string;
+  detail: string | null;
+  /** Files the fix brings from the Primary Rig. */
+  keys: string[];
+  /** Files it copies from another linked machine instead (decision #144). */
+  from?: { id: string; name: string; keys: string[] } | null;
+  fix: string;
+}
+
+function what(c: StartupCheck): Line | null {
   // A custom action this machine doesn't have comes with the Primary Rig's key map.
-  const sws = [`${ROOT}/S&M.ini`, ...(c.primary_unknown ? [`${ROOT}/reaper-kb.ini`] : [])];
+  const sws = [
+    `${ROOT}/S&M.ini`,
+    ...(c.primary_unknown ? [`${ROOT}/reaper-kb.ini`] : []),
+  ];
   const theirs = c.primary ? named(c.primary) : null;
   const viaKeyMap = c.primary_unknown
     ? "It's a custom action this machine doesn't have yet, so your key map comes over with it."
@@ -52,23 +70,39 @@ function what(c: StartupCheck): { text: string; detail: string | null; keys: str
       break;
   }
   if (c.missing_scripts.length > 0 && c.here) {
-    // Only what the Primary Rig has can come from it; say so for the rest.
+    // From the Primary Rig what it has, the rest from a linked machine that has them.
     const hidden = c.hidden_scripts.length;
-    const nowhere = c.missing_scripts.length - c.bringable_scripts.length - hidden;
+    const other = c.elsewhere;
+    const nowhere =
+      c.missing_scripts.length -
+      c.bringable_scripts.length -
+      hidden -
+      (other?.scripts.length ?? 0);
+    const them = (n: number) => (n === 1 ? "it" : "them");
     const why = [
-      c.has_primary && nowhere > 0
-        ? `${nowhere === c.missing_scripts.length ? "The Primary Rig doesn't have them either" : `The Primary Rig doesn't have ${nowhere} of them either`}: install them in Reaper (Extensions > ReaPack), or take them out of the action.`
+      other
+        ? `${c.has_primary ? `The Primary Rig doesn't have ${other.scripts.length === c.missing_scripts.length ? "them" : scripts(other.scripts.length)}, so ${them(other.scripts.length)} ${other.scripts.length === 1 ? "comes" : "come"}` : `${other.scripts.length === c.missing_scripts.length ? "They come" : `${scripts(other.scripts.length)} come`}`} from ${other.machine_name}.`
+        : null,
+      nowhere > 0
+        ? `${nowhere === c.missing_scripts.length ? "No linked machine has them" : `No linked machine has ${nowhere} of them`}: install ${them(nowhere)} in Reaper (Extensions > ReaPack), or take ${them(nowhere)} out of the action.`
         : null,
       hidden > 0
-        ? `${scripts(hidden)} ${hidden === 1 ? "is" : "are"} hidden on this machine: show ${hidden === 1 ? "it" : "them"} again in Settings > Hidden items to bring ${hidden === 1 ? "it" : "them"} over.`
+        ? `${scripts(hidden)} ${hidden === 1 ? "is" : "are"} hidden on this machine: show ${them(hidden)} again in Settings > Hidden items to bring ${them(hidden)} over.`
         : null,
-      !c.has_primary ? "Install them in Reaper (Extensions > ReaPack), or take them out of the action." : null,
     ].filter(Boolean);
+    const count = c.bringable_scripts.length + (other?.scripts.length ?? 0);
     return {
       text: `Reaper's startup action, ${named(c.here)}, runs ${scripts(c.missing_scripts.length)} this machine doesn't have.`,
       detail: [...c.missing_scripts, ...why].join("\n"),
       keys: c.bringable_scripts.map((rel) => `${ROOT}/${rel}`),
-      fix: c.bringable_scripts.length === 1 ? "Bring it over" : "Bring them over",
+      from: other
+        ? {
+            id: other.machine_id,
+            name: other.machine_name,
+            keys: other.scripts.map((rel) => `${ROOT}/${rel}`),
+          }
+        : null,
+      fix: count === 1 ? "Bring it over" : "Bring them over",
     };
   }
   if (c.startup_script_differs) {
@@ -89,7 +123,11 @@ function what(c: StartupCheck): { text: string; detail: string | null; keys: str
  * (only that line of S&M.ini; Reaper closed, undo in History). Shows nothing
  * when all is well. Rechecked when the window comes back to the front.
  */
-export function ReaperStartupNotice({ onError }: { onError: (e: string) => void }) {
+export function ReaperStartupNotice({
+  onError,
+}: {
+  onError: (e: string) => void;
+}) {
   const [check, setCheck] = useState<StartupCheck | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -107,20 +145,41 @@ export function ReaperStartupNotice({ onError }: { onError: (e: string) => void 
 
   if (!check) return null;
   const line = what(check);
-  if (!line) return done?.ok ? <Notice tone="ok" icon="knob" text={<span className="text-ok">{done.text}</span>} /> : null;
+  if (!line)
+    return done?.ok ? (
+      <Notice
+        tone="ok"
+        icon="knob"
+        text={<span className="text-ok">{done.text}</span>}
+      />
+    ) : null;
 
-  async function fix(keys: string[]) {
+  async function fix(line: Line) {
     setBusy(true);
     setDone(null);
     try {
-      const r = await bringFiles(keys);
-      const { text, warn, ok } = bringSummary(r, "the Primary Rig");
-      setDone({
-        text: [r.written > 0 ? `${text} Reopen Reaper to run it.` : text, warn].filter(Boolean).join(" "),
-        ok: ok && !warn,
-      });
+      const batches = [
+        ...(line.keys.length
+          ? [{ keys: line.keys, from: undefined, name: "the Primary Rig" }]
+          : []),
+        ...(line.from
+          ? [{ keys: line.from.keys, from: line.from.id, name: line.from.name }]
+          : []),
+      ];
+      const parts: string[] = [];
+      let wrote = 0;
+      let good = true;
+      for (const b of batches) {
+        const r = await bringFiles(b.keys, b.from);
+        const { text, warn, ok } = bringSummary(r, b.name);
+        wrote += r.written;
+        good &&= ok && !warn;
+        parts.push(...[text, warn].filter((t): t is string => !!t));
+      }
+      if (wrote > 0) parts.push("Reopen Reaper to run it.");
+      setDone({ text: parts.join(" "), ok: good });
       // What didn't come, and why, is in the folded part: show it.
-      if (!ok || warn) setOpen(true);
+      if (!good) setOpen(true);
       load();
     } catch (e) {
       onError(String(e));
@@ -137,12 +196,12 @@ export function ReaperStartupNotice({ onError }: { onError: (e: string) => void 
       onToggle={() => setOpen((o) => !o)}
       text={<span className="font-medium">{line.text}</span>}
       actions={
-        line.keys.length > 0 && (
+        (line.keys.length > 0 || !!line.from) && (
           <Button
             variant="link"
-            onClick={() => fix(line.keys)}
+            onClick={() => fix(line)}
             disabled={busy}
-            title="Reaper must be closed. Undo in History."
+            title={`${line.from ? `Copies from ${line.from.name}. ` : ""}Reaper must be closed. Undo in History.`}
             className="h-6 shrink-0 whitespace-nowrap px-2"
           >
             {busy ? "Bringing over…" : line.fix}
@@ -151,9 +210,14 @@ export function ReaperStartupNotice({ onError }: { onError: (e: string) => void 
       }
     >
       <div className="flex flex-col gap-1 pb-1.5 pl-6 pr-2 pt-0.5 text-[11px] text-dim">
-        {done && <p className={done.ok ? "text-ok" : "text-warn"}>{done.text}</p>}
+        {done && (
+          <p className={done.ok ? "text-ok" : "text-warn"}>{done.text}</p>
+        )}
         {line.detail && <p className="whitespace-pre-line">{line.detail}</p>}
-        <p>SWS runs it each time Reaper opens (Extensions &gt; Startup actions). Reaper must be closed to change it.</p>
+        <p>
+          SWS runs it each time Reaper opens (Extensions &gt; Startup actions).
+          Reaper must be closed to change it.
+        </p>
       </div>
     </Notice>
   );

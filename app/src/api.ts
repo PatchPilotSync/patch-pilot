@@ -1148,6 +1148,8 @@ export interface StartupCheck {
   bringable_scripts: string[];
   /** Those of them the Primary Rig has but this machine hides (Ignore). */
   hidden_scripts: string[];
+  /** A linked machine that has missing scripts the Primary Rig lacks, to copy them from. */
+  elsewhere: { machine_id: string; machine_name: string; scripts: string[] } | null;
   /** The Primary Rig's `Scripts/__startup.lua` is missing here or differs. */
   startup_script_differs: boolean;
   /** There is a Primary Rig to bring files from (and this isn't it). */
