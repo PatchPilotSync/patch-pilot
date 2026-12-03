@@ -4,6 +4,12 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
+## 0.4.81 - 2026-12-03
+
+### Fixed
+
+- **"Link offline" on a big rig, for good.** 0.4.79 wasn't enough for a rig whose list is over the sync service's size limit on its own. Patch Pilot now sends a big list in several parts, so there's no limit to hit. Update every linked machine: one on an older version stays online but won't see news from a big rig until it updates.
+
 ## 0.4.80 - 2026-12-03
 
 ### Fixed

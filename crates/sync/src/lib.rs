@@ -16,7 +16,9 @@ pub mod link;
 mod rig;
 
 pub use code::LinkCode;
-pub use rig::{MAX_OBJECT_BYTES, RigKey, content_hash, machine_object, net_object};
+pub use rig::{
+    MAX_OBJECT_BYTES, RigKey, SealedBundle, content_hash, machine_object, net_object, part_prefix,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

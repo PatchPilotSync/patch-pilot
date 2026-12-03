@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use patchpilot_store::{ImportReport, Store};
-use patchpilot_sync::{RigKey, machine_object, net_object};
+use patchpilot_sync::{RigKey, SealedBundle, machine_object, net_object};
 
 use crate::net_report::NetReport;
 
@@ -74,15 +74,17 @@ fn rig_key_path(app_dir: &Path) -> PathBuf {
     app_dir.join(RIG_KEY_FILE)
 }
 
-/// This machine's object for the relay: its latest scan, the latest Primary Rig versions
-/// and the user's profiles, sealed. `None` before the first saved scan.
+/// This machine's object for the relay: its latest scan, the latest Primary
+/// Rig versions and the user's profiles, sealed. `None` before the first
+/// saved scan. A rig too big for one relay object comes in parts
+/// (decision #150): put the parts, then the object.
 ///
 /// Paths stay as they are: only this user's own machines can read it.
 pub fn outgoing(
     store: &Store,
     this: &str,
     rig: &RigKey,
-) -> Result<Option<(String, Vec<u8>)>, String> {
+) -> Result<Option<(String, SealedBundle)>, String> {
     if store.latest_manifest(this).map_err(err)?.is_none() {
         return Ok(None);
     }
@@ -91,12 +93,21 @@ pub fn outgoing(
         .export_bundle(&[this.to_owned()], name.as_deref(), now())
         .map_err(err)?;
     let object = machine_object(this).map_err(|e| e.to_string())?;
-    // A big rig with several Primary Rig versions can pass the relay's
-    // limit: the oldest versions stay home.
-    let (sealed, _) = rig
-        .seal_bundle_to_fit(&object, &bundle)
+    let sealed = rig
+        .seal_bundle_for_relay(&object, &bundle)
         .map_err(|e| e.to_string())?;
     Ok(Some((object, sealed)))
+}
+
+/// The parts another machine's object lists, when its bundle came in parts:
+/// fetch them, join them in order and give that to [`incoming`] in place of
+/// the object. `None` for an object that is the whole bundle.
+pub fn incoming_parts(
+    rig: &RigKey,
+    object: &str,
+    sealed: &[u8],
+) -> Result<Option<Vec<String>>, String> {
+    rig.bundle_parts(object, sealed).map_err(|e| e.to_string())
 }
 
 /// Whether an object on the relay is another machine's, so worth fetching.
@@ -210,6 +221,8 @@ mod tests {
 
         // PC uploads; the Mac gets the PC's scan and the Primary Rig.
         let (object, sealed) = outgoing(&pc, &studio.machine.id, &rig).unwrap().unwrap();
+        assert!(sealed.parts.is_empty());
+        let sealed = sealed.object;
         assert!(is_other_machine(&object, &laptop.machine.id));
         assert!(!is_other_machine(&object, &studio.machine.id));
         let report = incoming(&mut mac, &laptop.machine.id, &rig, &object, &sealed).unwrap();
@@ -221,6 +234,8 @@ mod tests {
 
         // Mac uploads; the PC gets the Mac's scan.
         let (object, sealed) = outgoing(&mac, &laptop.machine.id, &rig).unwrap().unwrap();
+        assert!(sealed.parts.is_empty());
+        let sealed = sealed.object;
         let report = incoming(&mut pc, &studio.machine.id, &rig, &object, &sealed).unwrap();
         assert_eq!(report.machines_added, vec![laptop.machine.name.clone()]);
         assert_eq!(pc.machines().unwrap().len(), 2);
