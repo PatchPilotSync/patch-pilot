@@ -71,6 +71,16 @@ Fill in names once agreed.
 - Keep PRs small. If an issue grows, split it into new issues instead of growing the PR.
 - Write tests with **fixtures** (sample plists, moduleinfo.json, reaper.ini, .adg files) under `fixtures/`. Never rely on the developer's real installed plug-ins in tests.
 
+## Helper agents
+
+`.claude/agents/` holds three subagents. Run them through the Agent tool; each works read-only and reports back. Two are required steps:
+
+- **shape-and-sync-reviewer**: run on **every PR before merging** it, and fix what it finds first. It checks Rust types the UI reads against `app/src/api.ts`, plus sync, relay, vault, path and workflow safety; on a PR that touches none of that it says so quickly.
+- **release-checker**: run **before every Release workflow run** and do not dispatch on NO-GO; run it again once the release publishes (version everywhere, CHANGELOG, CI on both OSes, free Mac runners, `latest.json` links pinned to the tag).
+- **bug-investigator**: on demand, first thing when a user reports a bug, so the fix targets the confirmed cause at real rig sizes.
+
+When an agent's checklist misses something that bit us, add it to that agent's file in the same PR as the fix.
+
 ## Build & run
 
 Rust workspace at the repo root; crates are named `patchpilot-<dir>` (e.g. `patchpilot-core`). Needs stable Rust (`rust-toolchain.toml` pins the channel and components).
