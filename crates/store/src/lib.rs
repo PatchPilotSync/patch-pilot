@@ -16,7 +16,7 @@ use std::path::Path;
 use patchpilot_core::{
     Bundle, BundleGolden, BundleMachine, Confidence, ContentHash, Disk, GoldenVersion,
     GoldenVersionInfo, IgnoreEntry, IgnoredSuggestion, Item, ItemKind, MachineInfo, Manifest,
-    PathMap, PortablePath, Product, ProfileRule, RuleAction, TargetProfile, VendorFix,
+    PathMap, PortablePath, Product, ProfileRule, RigName, RuleAction, TargetProfile, VendorFix,
     golden_machine_id, golden_name,
 };
 use rusqlite::types::Value;
@@ -143,6 +143,8 @@ pub struct ImportReport {
     pub ignores_changed: usize,
     /// Plug-in vendors set (or put back) on the other machine and now here too.
     pub vendors_changed: usize,
+    /// The Primary Rig was renamed on the other machine and now here too.
+    pub rig_renamed: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -657,6 +659,7 @@ impl Store {
         bundle.ignored = self.suggestion_decisions()?;
         bundle.ignores = self.ignores()?;
         bundle.vendors = self.vendor_fixes()?;
+        bundle.rig_name = self.rig_name()?;
         Ok(bundle)
     }
 
@@ -734,6 +737,9 @@ impl Store {
             if self.set_vendor_fix(f)? {
                 report.vendors_changed += 1;
             }
+        }
+        if let Some(n) = &bundle.rig_name {
+            report.rig_renamed = self.set_rig_name(n)?;
         }
         Ok(report)
     }
@@ -1016,6 +1022,44 @@ impl Store {
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Name the Primary Rig (decision #148), or with an empty name put back
+    /// "Primary Rig". The later change wins; false if nothing changed.
+    pub fn set_rig_name(&mut self, n: &RigName) -> Result<bool> {
+        let name = n.name.trim();
+        match self.rig_name()? {
+            Some(e) if e.name == name => Ok(false),
+            Some(e) if e.at > n.at => Ok(false),
+            None if name.is_empty() => Ok(false),
+            _ => {
+                self.conn.execute(
+                    "INSERT INTO rig_name (id, name, at) VALUES (1, ?1, ?2)
+                     ON CONFLICT (id) DO UPDATE SET name = excluded.name, at = excluded.at",
+                    params![name, n.at],
+                )?;
+                Ok(true)
+            }
+        }
+    }
+
+    /// The Primary Rig's name as last set, here or on a linked machine; an
+    /// empty name was put back to "Primary Rig".
+    pub fn rig_name(&self) -> Result<Option<RigName>> {
+        Ok(self
+            .conn
+            .query_row("SELECT name, at FROM rig_name WHERE id = 1", [], |r| {
+                Ok(RigName {
+                    name: r.get(0)?,
+                    at: r.get(1)?,
+                })
+            })
+            .optional()?)
+    }
+
+    /// The name to show for the Primary Rig: the user's, if they gave one.
+    pub fn rig_display_name(&self) -> Result<Option<String>> {
+        Ok(self.rig_name()?.map(|n| n.name).filter(|n| !n.is_empty()))
     }
 
     /// The vendors in force: product ID -> vendor name.

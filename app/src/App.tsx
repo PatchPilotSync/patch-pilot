@@ -354,6 +354,7 @@ export default function App() {
         ) : tab === "settings" ? (
           <Settings
             machines={view?.machines ?? []}
+            rigName={view?.golden_name}
             link={sync}
             refreshKey={dataVersion}
             onLink={() => setLinking("choose")}

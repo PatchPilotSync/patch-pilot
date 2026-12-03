@@ -22,6 +22,9 @@ use crate::rig::{db_path, err, open, scanned_at};
 #[derive(Debug, Serialize)]
 pub struct MachinesView {
     pub golden_version: Option<u32>,
+    /// The name the user gave the Primary Rig (decision #148).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub golden_name: Option<String>,
     pub machines: Vec<MachineCard>,
 }
 
@@ -80,6 +83,7 @@ pub async fn machines(app: AppHandle) -> Result<MachinesView, String> {
     let Some(store) = existing_store()? else {
         return Ok(MachinesView {
             golden_version: None,
+            golden_name: None,
             machines: Vec::new(),
         });
     };
@@ -422,6 +426,7 @@ pub(crate) fn machines_view(store: &Store, this: Option<&str>) -> Result<Machine
     machines.sort_by_key(|m| !m.is_this_machine);
     Ok(MachinesView {
         golden_version: golden.map(|g| g.info.version),
+        golden_name: store.rig_display_name().map_err(err)?,
         machines,
     })
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   addToGolden,
+  rigName,
   bringFiles,
   fileKey,
   filesToBring,
@@ -461,6 +462,7 @@ export function Compare({ view, focus, chosen, onChoose, onRescan, onError }: Pr
             onPlan={() => setPlan(true)}
             onError={onError}
             refreshing={refreshing}
+            rig={rigName(view.golden_name)}
           />
         )}
       </section>
@@ -717,6 +719,7 @@ function Diff({
   onPlan,
   onError,
   refreshing,
+  rig,
 }: {
   data: MachineComparison;
   selected: ComparisonRow | null;
@@ -727,6 +730,8 @@ function Diff({
   onError: (e: string) => void;
   /** The last comparison is shown while a fresh one runs. */
   refreshing: boolean;
+  /** What the Primary Rig is called (decision #148). */
+  rig: string;
 }) {
   const { machine, comparison: c } = data;
   const [ignoring, setIgnoring] = useState(false);
@@ -796,12 +801,12 @@ function Diff({
             title={
               machine.golden_source
                 ? `The Primary Rig is a saved copy of this machine's setup (now v${data.golden_version}), and every other machine is measured against it. Changes here are saved to it on their own after each scan, unless Settings › Primary Rig says to wait for Update Primary Rig. This screen shows what has changed ${here} since it was last saved.`
-                : `${machine.name} measured against Primary Rig v${data.golden_version}, the saved setup every machine aims for${machine.profile ? `, leaving out what the ${machine.profile.name} profile excludes` : ""}.`
+                : `${machine.name} measured against ${rig} (Primary Rig v${data.golden_version}), the saved setup every machine aims for${machine.profile ? `, leaving out what the ${machine.profile.name} profile excludes` : ""}.`
             }
           >
             {machine.golden_source
               ? `Primary machine · what changed ${here} since the Primary Rig was saved`
-              : `vs Primary Rig v${data.golden_version}`}{" "}
+              : `vs ${rig}`}{" "}
             · {machine.profile ? `${machine.profile.name} profile` : "whole rig"} · scanned {timeAgo(machine.scanned_at)}
             {refreshing && " · updating…"}
           </p>
@@ -858,7 +863,7 @@ function Diff({
               text={
                 <span className="text-ok">
                   {machine.golden_source
-                    ? `Everything in Primary Rig v${data.golden_version} is still ${here}, unchanged.`
+                    ? `Everything in ${rig} is still ${here}, unchanged.`
                     : "At parity with the Primary Rig."}
                 </span>
               }

@@ -7,6 +7,7 @@ import {
   FORMAT_LABEL,
   knownVendors,
   openVendorApp,
+  rigName,
   setPluginVendor,
   sourceLabel,
   updates,
@@ -23,6 +24,7 @@ import { DiskBar, DiskList, DiskSummary, headlineDisk, LowDiskNotice } from "../
 import { ReaperExtensionsNotice } from "../ReaperExtensions";
 import { ReaperStartupNotice } from "../ReaperStartup";
 import { Duplicates } from "../Duplicates";
+import { RigNameInput } from "../RigName";
 import { useShell } from "../shell";
 import {
   Badge,
@@ -198,7 +200,7 @@ export function Rig({
           score={score}
           onSync={() => showSync(Date.now())}
         />
-        {!golden && <GoldenLine golden={golden} busy={busy} onMakeGolden={onMakeGolden} />}
+        {!golden && <GoldenLine golden={golden} busy={busy} onMakeGolden={onMakeGolden} onError={onError} />}
         {setupOffer}
         {status && <Conflicts sync={status.sync} onSync={status.setSync} onError={onError} />}
         {/* Errors here surface where the files are listed, on Up To Speed. */}
@@ -235,7 +237,7 @@ export function Rig({
       {advanced && (
         <>
       <Panel className="mx-3 mt-1 p-1">
-        {golden && <GoldenLine golden={golden} busy={busy} onMakeGolden={onMakeGolden} />}
+        {golden && <GoldenLine golden={golden} busy={busy} onMakeGolden={onMakeGolden} onError={onError} />}
         <div ref={syncLine}>
           {status && <SyncNotice status={status} onError={onError} fresh={!golden} openAt={syncOpenAt} />}
         </div>
@@ -561,10 +563,10 @@ function Summary({
         (golden.from_this_machine ? (
           <span
             className="mr-1 flex shrink-0 items-center gap-1.5 text-xs text-dim"
-            title={`The Primary Rig is the saved setup every machine aims for. It was saved from this machine (now version ${golden.version}), so your other machines are measured against this one.`}
+            title={`${rigName(golden.name)} is your Primary Rig: the setup every machine aims for. It comes from this machine (now version ${golden.version}), so your other machines are measured against this one.`}
           >
             <Glyph name="star" size={13} className="text-ok" />
-            Primary Rig v{golden.version}
+            {rigName(golden.name)}
           </span>
         ) : (
           <span className="mr-1 flex shrink-0 items-center gap-2 text-xs text-dim">
@@ -573,9 +575,9 @@ function Summary({
               <span className={`text-[15px] font-semibold tabular-nums ${scoreColor(score)}`}>{score}</span>
             )}
             <span
-              title={`Parity is how closely this machine matches the Primary Rig, the saved setup every machine aims for (now version ${golden.version}). 100 means nothing is missing, outdated or changed. Compare shows the reasons.`}
+              title={`Parity is how closely this machine matches ${rigName(golden.name)}, your Primary Rig: the setup every machine aims for (now version ${golden.version}). 100 means nothing is missing, outdated or changed. Compare shows the reasons.`}
             >
-              {score !== null ? "parity with" : "Compared to"} Primary Rig v{golden.version}
+              {score !== null ? "parity with" : "Compared to"} {rigName(golden.name)}
             </span>
           </span>
         ))}
@@ -769,25 +771,55 @@ function GoldenLine({
   golden,
   busy,
   onMakeGolden,
+  onError,
 }: {
   golden: Overview["golden"];
   busy: boolean;
   onMakeGolden: () => void;
+  onError: (e: string) => void;
 }) {
+  const [renaming, setRenaming] = useState(false);
   if (golden) {
     return (
       <Notice
         tone="ok"
         icon="star"
         text={
-          <>
-            <span className="font-medium">Primary Rig v{golden.version}</span>
-            <span className="text-dim">
-              {golden.from_this_machine
-                ? " was made from this machine. Your other machines are compared to it."
-                : " comes from another machine. Compare shows what this one is missing."}
-            </span>
-          </>
+          renaming ? (
+            <RigNameInput
+              name={golden.name}
+              autoFocus
+              onDone={() => setRenaming(false)}
+              onError={onError}
+              className="h-6 w-56"
+            />
+          ) : (
+            <>
+              <span
+                className="font-medium"
+                title={`Version ${golden.version}, updated ${timeAgo(golden.created_at)}. Earlier versions are in History.`}
+              >
+                {rigName(golden.name)}
+              </span>
+              <span className="text-dim">
+                {golden.from_this_machine
+                  ? " comes from this machine. Your other machines are compared to it."
+                  : " comes from another machine. Compare shows what this one is missing."}
+              </span>
+            </>
+          )
+        }
+        actions={
+          !renaming && (
+            <Button
+              variant="link"
+              onClick={() => setRenaming(true)}
+              className="h-6 shrink-0 px-2 text-[11px] opacity-0 focus:opacity-100 group-hover:opacity-100"
+              title="Give your Primary Rig a name of your own. It changes on every linked machine."
+            >
+              Rename
+            </Button>
+          )
         }
       />
     );

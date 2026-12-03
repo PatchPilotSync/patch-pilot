@@ -62,6 +62,9 @@ pub struct GoldenSummary {
     pub created_at: i64,
     /// True when the latest version was made from this machine.
     pub from_this_machine: bool,
+    /// The name the user gave it (decision #148); `None` shows "Primary Rig".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -119,6 +122,28 @@ pub async fn set_plugin_vendor(
         .map_err(|e| e.to_string())?;
     load_overview(&store, this.as_deref())
 }
+
+/// Rename the Primary Rig on every linked machine (decision #148), or with an
+/// empty `name` go back to "Primary Rig".
+#[tauri::command]
+pub async fn rename_primary_rig(app: AppHandle, name: String) -> Result<Overview, String> {
+    let db = db_path()?;
+    let mut store = open(&db)?;
+    let name: String = name.trim().chars().take(MAX_RIG_NAME).collect();
+    let fix = patchpilot_core::RigName {
+        name,
+        at: patchpilot_local::now(),
+    };
+    if store.set_rig_name(&fix).map_err(err)? {
+        crate::compare::changed_here(&app, &store);
+    }
+    let this = patchpilot_store::read_machine_id(patchpilot_local::app_dir(&db))
+        .map_err(|e| e.to_string())?;
+    load_overview(&store, this.as_deref())
+}
+
+/// Longest Primary Rig name kept, in characters; the UI stops typing there.
+const MAX_RIG_NAME: usize = 40;
 
 /// Vendor names the catalog knows, for "Set vendor" to suggest.
 #[tauri::command]
@@ -292,10 +317,12 @@ fn load_overview(store: &Store, this: Option<&str>) -> Result<Overview, String> 
         (Some(id), Some(_)) => scanned_at(store, id)?,
         _ => 0,
     };
+    let name = store.rig_display_name().map_err(err)?;
     let golden = store.golden(None).map_err(err)?.map(|g| GoldenSummary {
         version: g.info.version,
         created_at: g.info.created_at,
         from_this_machine: this.is_some() && g.info.source_machine_id.as_deref() == this,
+        name,
     });
     Ok(Overview {
         inventory: latest.as_ref().map(inventory),

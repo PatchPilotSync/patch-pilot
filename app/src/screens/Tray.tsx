@@ -17,6 +17,7 @@ import {
   type MachineComparison,
   type MachinesView,
   type Overview,
+  rigName,
 } from "../api";
 import { DiskSummary } from "../Disks";
 import { Button, Glyph, Loading, Mark, Panel, Tile, scoreColor, scoreTone, timeAgo, type GlyphName } from "../ui";
@@ -125,8 +126,8 @@ export function Tray() {
 
         {view && view.golden_version !== null && (
           <h2 className="-mb-1 px-1 text-[11px] text-dim">
-            <span title="How closely each machine matches the Primary Rig, the saved setup every machine aims for. 100 means nothing is missing, outdated or changed.">
-              Parity with Primary Rig v{view.golden_version}
+            <span title={`How closely each machine matches ${rigName(view.golden_name)}, your Primary Rig: the setup every machine aims for (now version ${view.golden_version}). 100 means nothing is missing, outdated or changed.`}>
+              Parity with {rigName(view.golden_name)}
             </span>
           </h2>
         )}
