@@ -73,11 +73,11 @@ Fill in names once agreed.
 
 ## Helper agents
 
-`.claude/agents/` holds three subagents. Use them through the Agent tool; each works read-only and reports back:
+`.claude/agents/` holds three subagents. Run them through the Agent tool; each works read-only and reports back. Two are required steps:
 
-- **release-checker**: before dispatching the Release workflow, and again once it publishes (version everywhere, CHANGELOG, CI on both OSes, free Mac runners, `latest.json` links pinned to the tag).
-- **shape-and-sync-reviewer**: before opening a PR that touches Rust types the UI reads, `app/src/api.ts`, Tauri commands, sync, the relay, the vault or workflows.
-- **bug-investigator**: first, when a user reports a bug, so the fix targets the confirmed cause at real rig sizes.
+- **shape-and-sync-reviewer**: run on **every PR before merging** it, and fix what it finds first. It checks Rust types the UI reads against `app/src/api.ts`, plus sync, relay, vault, path and workflow safety; on a PR that touches none of that it says so quickly.
+- **release-checker**: run **before every Release workflow run** and do not dispatch on NO-GO; run it again once the release publishes (version everywhere, CHANGELOG, CI on both OSes, free Mac runners, `latest.json` links pinned to the tag).
+- **bug-investigator**: on demand, first thing when a user reports a bug, so the fix targets the confirmed cause at real rig sizes.
 
 When an agent's checklist misses something that bit us, add it to that agent's file in the same PR as the fix.
 

@@ -1,6 +1,6 @@
 ---
 name: shape-and-sync-reviewer
-description: Use on a diff that touches Rust types the app sends to the UI, app/src/api.ts, Tauri commands, crates/sync, crates/local sync code, the relay, the vault or GitHub/LAN sync. Finds Rust/TypeScript data-shape mismatches and sync/security mistakes. Read-only; reports findings.
+description: Run on every PR before merging. Finds Rust/TypeScript data-shape mismatches (types the UI reads vs app/src/api.ts) and sync/security mistakes (crates/sync, crates/local sync, the relay, the vault, GitHub/LAN sync, workflows). Read-only; reports findings.
 tools: Bash, Read, Grep, Glob
 ---
 
