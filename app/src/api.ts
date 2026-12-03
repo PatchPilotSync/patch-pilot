@@ -42,7 +42,8 @@ export interface Inventory {
   vendors: VendorGroup[];
   apps: AppRow[];
   templates: number;
-  presets: { name: string; vendor: string; size: number | null }[];
+  /** `path` is the folder's full path on this machine; left out when it can't be worked out. */
+  presets: { name: string; vendor: string; size: number | null; path?: string }[];
 }
 
 /** One drive of a machine (decision #101): patchpilot_core::Disk. */
@@ -86,6 +87,8 @@ export const appVersion = () => invoke<AppVersion>("app_version");
 
 /** Show a file selected in Finder or Explorer. */
 export const revealPath = (path: string) => invoke<void>("reveal_path", { path });
+/** Open a folder in Finder or Explorer; a file or Mac bundle is only shown selected. */
+export const openFolder = (path: string) => invoke<void>("open_folder", { path });
 /** The label for revealPath's button on this OS. */
 export const SHOW_IN_FOLDER = /Mac/i.test(navigator.userAgent) ? "Show in Finder" : "Show in Explorer";
 export const overview = () => invoke<Overview>("overview");

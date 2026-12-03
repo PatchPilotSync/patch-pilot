@@ -34,6 +34,23 @@ pub fn reveal(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Open a folder in Finder / Explorer, showing what's inside it. A Mac
+/// bundle is a folder too (`Foo.app`, `Foo.component`), and opening one would
+/// start it, so anything that isn't a plain folder is only [`reveal`]ed.
+pub fn open_folder(path: &Path) -> io::Result<()> {
+    if is_plain_folder(path, cfg!(target_os = "macos")) {
+        open_path(path)
+    } else {
+        reveal(path)
+    }
+}
+
+/// A directory that opening shows rather than runs: on a Mac, one without an
+/// extension, since bundles all have one ("Serum 2.0" only gets revealed).
+fn is_plain_folder(path: &Path, mac: bool) -> bool {
+    path.is_dir() && !(mac && path.extension().is_some())
+}
+
 #[cfg(windows)]
 fn reveal_windows(path: &Path) -> io::Result<()> {
     use std::os::windows::process::CommandExt;
@@ -182,6 +199,23 @@ pub fn adapter(id: &str) -> Option<&'static VendorAdapter> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_plain_folders_are_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let presets = dir.path().join("Component presets");
+        let bundle = dir.path().join("Serum.component");
+        let file = dir.path().join("preset.fxp");
+        std::fs::create_dir(&presets).unwrap();
+        std::fs::create_dir(&bundle).unwrap();
+        std::fs::write(&file, b"x").unwrap();
+        assert!(is_plain_folder(&presets, true));
+        assert!(is_plain_folder(&presets, false));
+        // A Mac bundle would start if opened; on Windows a dotted folder is still a folder.
+        assert!(!is_plain_folder(&bundle, true));
+        assert!(is_plain_folder(&bundle, false));
+        assert!(!is_plain_folder(&file, true) && !is_plain_folder(&file, false));
+    }
 
     #[test]
     fn only_https_links_open() {

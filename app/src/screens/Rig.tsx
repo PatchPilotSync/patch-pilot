@@ -6,6 +6,7 @@ import {
   FORMAT_HINT,
   FORMAT_LABEL,
   knownVendors,
+  openFolder,
   openVendorApp,
   rigName,
   setPluginVendor,
@@ -406,10 +407,23 @@ export function Rig({
             }
           >
             <ul className="pb-1.5">
-              {inv.presets.map((p) => (
-                <li key={p.name} className="flex h-7 items-center gap-2 pl-16 pr-4 hover:bg-sel/60">
-                  <Glyph name="folder" size={12} className="text-dim" />
-                  <span className="min-w-0 flex-1 truncate">{p.name}</span>
+              {inv.presets.map((p, i) => (
+                <li key={p.path ?? `${p.name}/${i}`} className="flex h-7 items-center gap-2 pl-16 pr-4 hover:bg-sel/60">
+                  {p.path ? (
+                    <button
+                      onClick={() => openFolder(p.path!).catch((e) => onError(String(e)))}
+                      title={`${p.path}\nClick to open it in ${machine.os === "macos" ? "Finder" : "Explorer"}.`}
+                      aria-label={`Open ${p.name} in ${machine.os === "macos" ? "Finder" : "Explorer"}`}
+                      className="-m-1 flex shrink-0 rounded p-1 text-dim hover:text-accent focus-visible:text-accent"
+                    >
+                      <Glyph name="folder" size={12} />
+                    </button>
+                  ) : (
+                    <Glyph name="folder" size={12} className="text-dim" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate" title={p.path}>
+                    {p.name}
+                  </span>
                   <span className="font-mono text-[11px] text-dim">{formatSize(p.size)}</span>
                 </li>
               ))}
