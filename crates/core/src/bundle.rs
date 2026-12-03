@@ -39,6 +39,10 @@ pub struct Bundle {
     /// was detected, so fixing one on any machine fixes it on all of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vendors: Vec<VendorFix>,
+    /// The name the user gave the Primary Rig, so renaming it on any machine
+    /// renames it on all of them (decision #148).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rig_name: Option<RigName>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -111,6 +115,15 @@ pub struct VendorFix {
     pub at: i64,
 }
 
+/// The Primary Rig's name as the user set it (decision #148).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RigName {
+    /// Empty: back to "Primary Rig".
+    pub name: String,
+    /// Unix seconds UTC. The later change wins.
+    pub at: i64,
+}
+
 impl IgnoreEntry {
     /// Identifies the entry for its machine: the same rules are one entry.
     pub fn key(&self) -> String {
@@ -139,6 +152,7 @@ impl Bundle {
             ignored: Vec::new(),
             ignores: Vec::new(),
             vendors: Vec::new(),
+            rig_name: None,
         }
     }
 

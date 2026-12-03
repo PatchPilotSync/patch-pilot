@@ -29,6 +29,7 @@ import {
 import { BackupLine, SyncChoices } from "../Backup";
 import { FilesGuide } from "../FilesGuide";
 import { IgnoredToggle, useIgnores } from "../Ignore";
+import { RigNameInput } from "../RigName";
 import { Button, Glyph, Label, Loading, Panel, type GlyphName } from "../ui";
 
 /**
@@ -40,12 +41,15 @@ import { Button, Glyph, Label, Loading, Panel, type GlyphName } from "../ui";
  */
 export function Settings({
   machines,
+  rigName,
   link,
   refreshKey,
   onLink,
   onError,
 }: {
   machines: MachineCard[];
+  /** The name the user gave the Primary Rig, if any (decision #148). */
+  rigName: string | undefined;
   link: SyncStatus | null;
   refreshKey: number;
   onLink: () => void;
@@ -153,6 +157,9 @@ export function Settings({
         icon="star"
         tip="The Primary Rig is the setup every machine is measured against, saved from your Primary machine. Each version is kept in History, where you can go back to an earlier one."
       >
+        <Row label="Name" tip="What your Primary Rig is called, on every linked machine. Leave it empty for 'Primary Rig'.">
+          <RigNameInput name={rigName} onError={onError} className="w-56 min-w-0" />
+        </Row>
         <Row
           label="Update it"
           tip="Automatically: after each scan of the Primary machine (a new plug-in, an edited preset or template), that scan becomes the next Primary Rig version, and your other machines catch up. A scan missing much of the rig at once, like a drive that wasn't plugged in, waits for you. When I press Update Primary Rig: nothing changes until you press it in Compare."
