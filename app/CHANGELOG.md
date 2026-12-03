@@ -4,6 +4,12 @@ What changed in each version of the Patch Pilot app. The section for a version
 becomes its release notes, which the app shows when it offers that update
 (see `docs/releasing.md`). Write for users, not developers.
 
+## 0.4.80 - 2026-12-03
+
+### Fixed
+
+- **Blank white tray popover on a Mac.** macOS can stop the part of Patch Pilot that draws a window, for example when a big session uses a lot of memory, and the popover or main window then stayed white until you quit. Patch Pilot now notices and draws it again on its own.
+
 ## 0.4.79 - 2026-12-03
 
 ### Changed

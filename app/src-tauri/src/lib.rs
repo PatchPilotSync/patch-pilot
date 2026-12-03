@@ -56,7 +56,7 @@ async fn reveal_path(path: String) -> Result<(), String> {
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // Opening Patch Pilot again (Start menu, Finder) while it runs in the
         // tray shows the running one instead of starting a second.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -75,7 +75,19 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_dialog::init());
+    // macOS can end a window's web content process (memory pressure with a
+    // big DAW session open, a WebKit crash). WKWebView then stays blank white
+    // until the app restarts, so load the page again (decision #149).
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(|webview| {
+        eprintln!(
+            "web content process of {} ended; reloading",
+            webview.label()
+        );
+        let _ = webview.reload();
+    });
+    builder
         .manage(rig::Scanning::default())
         .manage(tray::LastHidden::default())
         .setup(|app| {
