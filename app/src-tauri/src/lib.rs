@@ -125,6 +125,7 @@ pub fn run() {
             rig::scan_machine,
             rig::make_golden,
             rig::set_plugin_vendor,
+            rig::rename_primary_rig,
             rig::known_vendors,
             background::update_scan_running,
             compare::machines,

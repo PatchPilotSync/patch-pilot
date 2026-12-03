@@ -14,8 +14,8 @@ mod path;
 mod profile;
 
 pub use bundle::{
-    BUNDLE_VERSION, Bundle, BundleGolden, BundleMachine, IgnoreEntry, IgnoredSuggestion, VendorFix,
-    ignore_key,
+    BUNDLE_VERSION, Bundle, BundleGolden, BundleMachine, IgnoreEntry, IgnoredSuggestion, RigName,
+    VendorFix, ignore_key,
 };
 pub use golden::{GoldenVersion, GoldenVersionInfo, golden_machine_id, golden_name};
 pub use manifest::{

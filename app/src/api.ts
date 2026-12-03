@@ -61,7 +61,13 @@ export interface Disk {
 export interface Overview {
   machine: { id: string; name: string; os: Os; scanned_at: number; disks: Disk[] } | null;
   inventory: Inventory | null;
-  golden: { version: number; created_at: number; from_this_machine: boolean } | null;
+  golden: {
+    version: number;
+    created_at: number;
+    from_this_machine: boolean;
+    /** The name the user gave it (decision #148); left out for "Primary Rig". */
+    name?: string;
+  } | null;
 }
 
 export interface ScanReport {
@@ -89,6 +95,17 @@ export const makeGolden = () => invoke<Overview>("make_golden");
 /** File a plug-in under `vendor` on every linked machine; an empty vendor puts back the detected one. */
 export const setPluginVendor = (id: string, name: string, vendor: string) =>
   invoke<Overview>("set_plugin_vendor", { id, name, vendor });
+
+/** Rename the Primary Rig on every linked machine; an empty name goes back to "Primary Rig" (decision #148). */
+export const renamePrimaryRig = (name: string) => invoke<Overview>("rename_primary_rig", { name });
+
+/** What the Primary Rig is called: the user's name for it, or "Primary Rig". */
+export function rigName(name?: string | null): string {
+  return name?.trim() || "Primary Rig";
+}
+
+/** Longest Primary Rig name, as the Rust side keeps it. */
+export const MAX_RIG_NAME = 40;
 /** Vendor names the catalog knows, for "Set vendor" to suggest. */
 export const knownVendors = () => invoke<string[]>("known_vendors");
 
@@ -172,6 +189,8 @@ export function groupSummary(groups: [SuggestionGroup, number][]): string {
 
 export interface MachinesView {
   golden_version: number | null;
+  /** The name the user gave the Primary Rig (decision #148); left out for "Primary Rig". */
+  golden_name?: string;
   machines: MachineCard[];
 }
 

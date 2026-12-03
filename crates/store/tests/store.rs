@@ -83,8 +83,8 @@ fn opening_from_many_threads_at_once_migrates_once() {
             // A database one schema version behind, as an update finds it.
             Store::open(&path).unwrap();
             let conn = rusqlite::Connection::open(&path).unwrap();
-            // Undo the latest migration (0010_vendor_fixes).
-            conn.execute_batch("DROP TABLE vendor_fixes").unwrap();
+            // Undo the latest migration (0011_rig_name).
+            conn.execute_batch("DROP TABLE rig_name").unwrap();
             conn.pragma_update(None, "user_version", LATEST_VERSION - 1)
                 .unwrap();
         }
@@ -663,6 +663,7 @@ fn bundle_moves_machines_golden_and_profiles_between_stores() {
             ignored_added: 0,
             ignores_changed: 0,
             vendors_changed: 0,
+            rig_renamed: false,
         }
     );
     assert_eq!(
@@ -1298,4 +1299,43 @@ fn finds_which_machines_hold_files() {
         .machines_with_files("REAPER_RESOURCES", &wanted, Some(&pc.machine.id))
         .unwrap();
     assert!(found.is_empty());
+}
+
+#[test]
+fn rig_name_travels_and_the_later_one_wins() {
+    use patchpilot_core::RigName;
+    let mut pc = Store::open_in_memory().unwrap();
+    let mut mac = Store::open_in_memory().unwrap();
+    let name = |name: &str, at| RigName {
+        name: name.into(),
+        at,
+    };
+    assert_eq!(pc.rig_display_name().unwrap(), None);
+    assert!(
+        !pc.set_rig_name(&name("  ", 5)).unwrap(),
+        "nothing to put back"
+    );
+    assert!(pc.set_rig_name(&name(" Studio Rig ", 10)).unwrap());
+    assert!(
+        !pc.set_rig_name(&name("Studio Rig", 11)).unwrap(),
+        "same name"
+    );
+    let report = mac
+        .import_bundle(&pc.export_bundle(&[], None, 12).unwrap(), None, 12)
+        .unwrap();
+    assert!(report.rig_renamed);
+    assert_eq!(
+        mac.rig_display_name().unwrap().as_deref(),
+        Some("Studio Rig")
+    );
+
+    // Put back on the Mac; an older change from the PC doesn't undo that.
+    assert!(mac.set_rig_name(&name("", 20)).unwrap());
+    assert!(!mac.set_rig_name(&name("Old", 15)).unwrap());
+    assert_eq!(mac.rig_display_name().unwrap(), None);
+    let report = pc
+        .import_bundle(&mac.export_bundle(&[], None, 21).unwrap(), None, 21)
+        .unwrap();
+    assert!(report.rig_renamed);
+    assert_eq!(pc.rig_display_name().unwrap(), None);
 }
