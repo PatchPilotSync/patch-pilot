@@ -74,7 +74,7 @@ fn rig_key_path(app_dir: &Path) -> PathBuf {
     app_dir.join(RIG_KEY_FILE)
 }
 
-/// This machine's object for the relay: its latest scan, every Primary Rig version
+/// This machine's object for the relay: its latest scan, the latest Primary Rig versions
 /// and the user's profiles, sealed. `None` before the first saved scan.
 ///
 /// Paths stay as they are: only this user's own machines can read it.
@@ -91,8 +91,10 @@ pub fn outgoing(
         .export_bundle(&[this.to_owned()], name.as_deref(), now())
         .map_err(err)?;
     let object = machine_object(this).map_err(|e| e.to_string())?;
-    let sealed = rig
-        .seal_bundle(&object, &bundle)
+    // A big rig with several Primary Rig versions can pass the relay's
+    // limit: the oldest versions stay home.
+    let (sealed, _) = rig
+        .seal_bundle_to_fit(&object, &bundle)
         .map_err(|e| e.to_string())?;
     Ok(Some((object, sealed)))
 }

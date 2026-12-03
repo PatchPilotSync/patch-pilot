@@ -24,6 +24,10 @@ const BACKUP_SIG_PREFIX: &str = "ppsig1:";
 const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
 /// Unpacked size cap, so a corrupt object can't fill memory.
 const MAX_BUNDLE_JSON: u64 = 256 * 1024 * 1024;
+/// The largest object the relay stores (`MAX_OBJECT_BYTES` in
+/// `relay/src/index.ts`: a Durable Object row tops out at 2 MB). Bigger puts
+/// get 413.
+pub const MAX_OBJECT_BYTES: usize = 2_000_000;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct RigKey([u8; 32]);
@@ -87,6 +91,26 @@ impl RigKey {
             &self.aad(object),
             &packed,
         ))
+    }
+
+    /// [`Self::seal_bundle`], leaving out the oldest Primary Rig versions
+    /// until it fits the relay's [`MAX_OBJECT_BYTES`]. Each version is a
+    /// whole manifest, so a big rig with several versions can pass the limit
+    /// on its own. The latest version always stays: a machine further behind
+    /// catches up from it (decision #146). Gives the sealed object and how
+    /// many versions were left out; it can still be too big when the scan
+    /// itself is.
+    pub fn seal_bundle_to_fit(&self, object: &str, bundle: &Bundle) -> Result<(Vec<u8>, usize)> {
+        let mut sealed = self.seal_bundle(object, bundle)?;
+        if sealed.len() <= MAX_OBJECT_BYTES || bundle.golden.len() <= 1 {
+            return Ok((sealed, 0));
+        }
+        let mut trimmed = bundle.clone();
+        while sealed.len() > MAX_OBJECT_BYTES && trimmed.golden.len() > 1 {
+            trimmed.golden.remove(0);
+            sealed = self.seal_bundle(object, &trimmed)?;
+        }
+        Ok((sealed, bundle.golden.len() - trimmed.golden.len()))
     }
 
     /// Decrypt and parse what the relay holds under `object`. Refuses data
@@ -339,6 +363,55 @@ mod tests {
         assert!(json > 2_000_000, "{json}");
         assert!(sealed.len() < 2_000_000 / 4, "{}", sealed.len());
         assert_eq!(rig.open_bundle("machine/a1", &sealed).unwrap(), b);
+    }
+
+    /// A big rig's scan plus 5 Primary Rig versions, each a whole manifest,
+    /// passed the relay's 2 MB on Joshua's PC (0.4.78): "this machine's list
+    /// is too big for the sync service", and the link stayed offline.
+    #[test]
+    fn a_bundle_over_the_relay_limit_leaves_out_the_oldest_primary_rig_versions() {
+        let mut b = bundle();
+        let m = &mut b.machines[0].manifest;
+        let template = m.items[0].clone();
+        // Hashes hardly compress, so each copy of this manifest is about
+        // 500 KB sealed.
+        for n in 0..15000 {
+            let hash = content_hash(format!("preset {n}").as_bytes());
+            let mut item = template.clone();
+            item.path = patchpilot_core::PortablePath::logical(
+                "PRESETS",
+                format!("Vendor/{}.fxp", hash.as_str()),
+            );
+            m.items.push(item);
+        }
+        let manifest = b.machines[0].manifest.clone();
+        for version in 1..=5 {
+            b.golden.push(patchpilot_core::BundleGolden {
+                version,
+                created_at: 1_760_000_000 + i64::from(version),
+                source_machine_id: None,
+                note: None,
+                manifest: manifest.clone(),
+            });
+        }
+        let rig = RigKey::generate();
+        let name = machine_object("a1").unwrap();
+        assert!(rig.seal_bundle(&name, &b).unwrap().len() > MAX_OBJECT_BYTES);
+
+        let (sealed, left_out) = rig.seal_bundle_to_fit(&name, &b).unwrap();
+        assert!(sealed.len() <= MAX_OBJECT_BYTES, "{}", sealed.len());
+        assert!((1..5).contains(&left_out), "{left_out}");
+        let opened = rig.open_bundle(&name, &sealed).unwrap();
+        assert_eq!(opened.machines, b.machines);
+        // The newest versions stay, in order.
+        let versions: Vec<u32> = opened.golden.iter().map(|g| g.version).collect();
+        assert_eq!(versions, ((left_out as u32 + 1)..=5).collect::<Vec<_>>());
+
+        // A bundle under the limit goes as it is.
+        let small = bundle();
+        let (sealed, left_out) = rig.seal_bundle_to_fit(&name, &small).unwrap();
+        assert_eq!(left_out, 0);
+        assert_eq!(rig.open_bundle(&name, &sealed).unwrap(), small);
     }
 
     #[test]
