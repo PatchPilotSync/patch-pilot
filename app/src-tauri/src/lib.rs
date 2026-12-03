@@ -55,6 +55,17 @@ async fn reveal_path(path: String) -> Result<(), String> {
     patchpilot_local::open::reveal(&path).map_err(|e| e.to_string())
 }
 
+/// Open a folder the app listed (a preset folder) in Finder or Explorer.
+/// A file, or a Mac bundle, is only shown selected, never opened or run.
+#[tauri::command]
+async fn open_folder(path: String) -> Result<(), String> {
+    let path = std::path::PathBuf::from(path);
+    if !path.is_absolute() || !path.exists() {
+        return Err("That folder isn't there any more.".into());
+    }
+    patchpilot_local::open::open_folder(&path).map_err(|e| e.to_string())
+}
+
 pub fn run() {
     let builder = tauri::Builder::default()
         // Opening Patch Pilot again (Start menu, Finder) while it runs in the
@@ -133,6 +144,7 @@ pub fn run() {
             settings::open_data_folder,
             settings::reset_this_machine,
             reveal_path,
+            open_folder,
             rig::overview,
             rig::scan_machine,
             rig::make_golden,

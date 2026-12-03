@@ -118,7 +118,7 @@ export function Tips() {
       ref={place}
       role="tooltip"
       style={{ left: at?.left ?? 0, top: at?.top ?? 0, visibility: at ? "visible" : "hidden" }}
-      className="pointer-events-none fixed z-[70] max-w-[min(20rem,calc(100vw-12px))] whitespace-pre-line rounded-md border border-line bg-panel px-2.5 py-1.5 text-xs leading-relaxed text-fg shadow-lg"
+      className="pointer-events-none fixed z-[70] max-w-[min(20rem,calc(100vw-12px))] whitespace-pre-line break-words rounded-md border border-line bg-panel px-2.5 py-1.5 text-xs leading-relaxed text-fg shadow-lg"
     >
       {tip.text}
     </div>
