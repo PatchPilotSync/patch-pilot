@@ -28,6 +28,30 @@ const MAX_BUNDLE_JSON: u64 = 256 * 1024 * 1024;
 /// `relay/src/index.ts`: a Durable Object row tops out at 2 MB). Bigger puts
 /// get 413.
 pub const MAX_OBJECT_BYTES: usize = 2_000_000;
+/// Size of one part of a bundle too big to store whole.
+const PART_BYTES: usize = 1_500_000;
+/// Where a machine's object lists its parts, next to an empty bundle's fields.
+const PARTS_FIELD: &str = "parts";
+
+/// A bundle sealed for the relay ([`RigKey::seal_bundle_for_relay`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealedBundle {
+    /// What goes under the machine's object name. Put it after the parts.
+    pub object: Vec<u8>,
+    /// Name and bytes of each part, in order; empty when the bundle fits
+    /// whole. Named by their (encrypted) content, so a new upload never
+    /// overwrites a part another machine is still fetching.
+    pub parts: Vec<(String, Vec<u8>)>,
+}
+
+impl SealedBundle {
+    fn whole(object: Vec<u8>) -> Self {
+        Self {
+            object,
+            parts: Vec::new(),
+        }
+    }
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct RigKey([u8; 32]);
@@ -81,10 +105,14 @@ impl RigKey {
     /// gzipped first: a rig with thousands of ReaPack scripts is several MB of
     /// JSON, over the relay's 2 MB object limit, and compresses about 10x.
     pub fn seal_bundle(&self, object: &str, bundle: &Bundle) -> Result<Vec<u8>> {
-        check_object(object)?;
         let json = serde_json::to_vec(bundle).expect("bundle serializes");
+        self.seal_json(object, &json)
+    }
+
+    fn seal_json(&self, object: &str, json: &[u8]) -> Result<Vec<u8>> {
+        check_object(object)?;
         let mut gz = GzEncoder::new(Vec::new(), Compression::default());
-        gz.write_all(&json).expect("writing to memory cannot fail");
+        gz.write_all(json).expect("writing to memory cannot fail");
         let packed = gz.finish().expect("writing to memory cannot fail");
         Ok(envelope::seal(
             &self.encryption_key(),
@@ -93,44 +121,99 @@ impl RigKey {
         ))
     }
 
-    /// [`Self::seal_bundle`], leaving out the oldest Primary Rig versions
-    /// until it fits the relay's [`MAX_OBJECT_BYTES`]. Each version is a
-    /// whole manifest, so a big rig with several versions can pass the limit
-    /// on its own. The latest version always stays: a machine further behind
-    /// catches up from it (decision #146). Gives the sealed object and how
-    /// many versions were left out; it can still be too big when the scan
-    /// itself is.
-    pub fn seal_bundle_to_fit(&self, object: &str, bundle: &Bundle) -> Result<(Vec<u8>, usize)> {
+    /// [`Self::seal_bundle`] for the relay, whatever the bundle's size
+    /// (decision #150). The relay stores at most [`MAX_OBJECT_BYTES`] per
+    /// object, and a big rig passes that: each Primary Rig version is a whole
+    /// manifest next to the machine's own scan.
+    ///
+    /// 1. Sealed whole when it fits, leaving out the oldest Primary Rig
+    ///    versions first (the latest always stays: a machine further behind
+    ///    catches up from it, decision #146).
+    /// 2. Otherwise the sealed bundle, with only the latest version, is cut
+    ///    into parts stored under `part/<object's last segment>/<hash>`, and
+    ///    `object` holds a small bundle that lists them
+    ///    ([`Self::bundle_parts`], [`Self::open_bundle`] on the parts joined).
+    ///    A build from before parts reads that small bundle as one with
+    ///    nothing in it, so it stays online and just sees no news.
+    pub fn seal_bundle_for_relay(&self, object: &str, bundle: &Bundle) -> Result<SealedBundle> {
         let mut sealed = self.seal_bundle(object, bundle)?;
-        if sealed.len() <= MAX_OBJECT_BYTES || bundle.golden.len() <= 1 {
-            return Ok((sealed, 0));
+        if sealed.len() <= MAX_OBJECT_BYTES {
+            return Ok(SealedBundle::whole(sealed));
         }
         let mut trimmed = bundle.clone();
         while sealed.len() > MAX_OBJECT_BYTES && trimmed.golden.len() > 1 {
             trimmed.golden.remove(0);
             sealed = self.seal_bundle(object, &trimmed)?;
         }
-        Ok((sealed, bundle.golden.len() - trimmed.golden.len()))
+        if sealed.len() <= MAX_OBJECT_BYTES {
+            return Ok(SealedBundle::whole(sealed));
+        }
+        let prefix = part_prefix(object)?;
+        let parts: Vec<(String, Vec<u8>)> = sealed
+            .chunks(PART_BYTES)
+            .map(|chunk| {
+                let name = format!("{prefix}{}", hex(&blake3::hash(chunk).as_bytes()[..20]));
+                (name, chunk.to_vec())
+            })
+            .collect();
+        let stub = Bundle::new(bundle.exported_at, bundle.exported_from.clone());
+        let mut index = serde_json::to_value(&stub).expect("bundle serializes");
+        let names: Vec<&str> = parts.iter().map(|(name, _)| name.as_str()).collect();
+        index[PARTS_FIELD] = serde_json::json!(names);
+        let index = serde_json::to_vec(&index).expect("json serializes");
+        Ok(SealedBundle {
+            object: self.seal_json(object, &index)?,
+            parts,
+        })
+    }
+
+    /// The parts a machine's object lists, in order, when its bundle was too
+    /// big to store whole; `None` for a whole bundle. Fetch them, join them
+    /// and give that to [`Self::open_bundle`] under the same `object`. Only
+    /// names under the object's own `part/` prefix are accepted.
+    pub fn bundle_parts(&self, object: &str, sealed: &[u8]) -> Result<Option<Vec<String>>> {
+        let json = self.open_json(object, sealed)?;
+        #[derive(serde::Deserialize)]
+        struct Index {
+            #[serde(default)]
+            parts: Vec<String>,
+        }
+        let Index { parts } = serde_json::from_slice(&json).map_err(|_| Error::Decrypt)?;
+        if parts.is_empty() {
+            return Ok(None);
+        }
+        let prefix = part_prefix(object)?;
+        for name in &parts {
+            check_object(name)?;
+            if !name.starts_with(&prefix) {
+                return Err(Error::BadObject(name.clone()));
+            }
+        }
+        Ok(Some(parts))
     }
 
     /// Decrypt and parse what the relay holds under `object`. Refuses data
     /// from another rig, data moved from another name, and newer formats.
     pub fn open_bundle(&self, object: &str, sealed: &[u8]) -> Result<Bundle> {
+        let json = self.open_json(object, sealed)?;
+        let json = std::str::from_utf8(&json).map_err(|_| Error::Decrypt)?;
+        Ok(Bundle::from_json(json)?)
+    }
+
+    fn open_json(&self, object: &str, sealed: &[u8]) -> Result<Vec<u8>> {
         check_object(object)?;
         let plain = envelope::open(&self.encryption_key(), &self.aad(object), sealed)?;
         // Builds before 0.3.1 sealed plain JSON.
-        let json = if plain.starts_with(&GZIP_MAGIC) {
+        if plain.starts_with(&GZIP_MAGIC) {
             let mut json = Vec::new();
             GzDecoder::new(&plain[..])
                 .take(MAX_BUNDLE_JSON)
                 .read_to_end(&mut json)
                 .map_err(|_| Error::Decrypt)?;
-            json
+            Ok(json)
         } else {
-            plain
-        };
-        let json = std::str::from_utf8(&json).map_err(|_| Error::Decrypt)?;
-        Ok(Bundle::from_json(json)?)
+            Ok(plain)
+        }
     }
 
     /// The relay object holding one user-owned file (a template, an FX
@@ -249,6 +332,13 @@ pub fn net_object(machine_id: &str) -> Result<String> {
 
 /// Lowercase letters, digits, `-` and `/`-separated segments only, so object
 /// names are safe as relay keys and URL paths on every platform.
+/// `part/<machine id>/`: where the parts of that machine's bundle live.
+pub fn part_prefix(object: &str) -> Result<String> {
+    check_object(object)?;
+    let last = object.rsplit('/').next().unwrap_or(object);
+    Ok(format!("part/{last}/"))
+}
+
 fn check_object(name: &str) -> Result<()> {
     let ok = !name.is_empty()
         && name.len() <= 128
@@ -365,17 +455,13 @@ mod tests {
         assert_eq!(rig.open_bundle("machine/a1", &sealed).unwrap(), b);
     }
 
-    /// A big rig's scan plus 5 Primary Rig versions, each a whole manifest,
-    /// passed the relay's 2 MB on Joshua's PC (0.4.78): "this machine's list
-    /// is too big for the sync service", and the link stayed offline.
-    #[test]
-    fn a_bundle_over_the_relay_limit_leaves_out_the_oldest_primary_rig_versions() {
+    /// `copies` Primary Rig versions of a manifest that is about `items / 30`
+    /// KB sealed: hashes hardly compress.
+    fn big(items: usize, copies: u32) -> Bundle {
         let mut b = bundle();
         let m = &mut b.machines[0].manifest;
         let template = m.items[0].clone();
-        // Hashes hardly compress, so each copy of this manifest is about
-        // 500 KB sealed.
-        for n in 0..15000 {
+        for n in 0..items {
             let hash = content_hash(format!("preset {n}").as_bytes());
             let mut item = template.clone();
             item.path = patchpilot_core::PortablePath::logical(
@@ -385,7 +471,7 @@ mod tests {
             m.items.push(item);
         }
         let manifest = b.machines[0].manifest.clone();
-        for version in 1..=5 {
+        for version in 1..=copies {
             b.golden.push(patchpilot_core::BundleGolden {
                 version,
                 created_at: 1_760_000_000 + i64::from(version),
@@ -394,24 +480,76 @@ mod tests {
                 manifest: manifest.clone(),
             });
         }
+        b
+    }
+
+    fn versions(b: &Bundle) -> Vec<u32> {
+        b.golden.iter().map(|g| g.version).collect()
+    }
+
+    /// A big rig's scan plus 5 Primary Rig versions, each a whole manifest,
+    /// passed the relay's 2 MB on Joshua's PC (0.4.78): "this machine's list
+    /// is too big for the sync service", and the link stayed offline.
+    #[test]
+    fn a_bundle_over_the_relay_limit_leaves_out_the_oldest_primary_rig_versions() {
+        let b = big(15000, 5);
         let rig = RigKey::generate();
         let name = machine_object("a1").unwrap();
         assert!(rig.seal_bundle(&name, &b).unwrap().len() > MAX_OBJECT_BYTES);
 
-        let (sealed, left_out) = rig.seal_bundle_to_fit(&name, &b).unwrap();
-        assert!(sealed.len() <= MAX_OBJECT_BYTES, "{}", sealed.len());
-        assert!((1..5).contains(&left_out), "{left_out}");
-        let opened = rig.open_bundle(&name, &sealed).unwrap();
+        let sealed = rig.seal_bundle_for_relay(&name, &b).unwrap();
+        assert!(sealed.parts.is_empty());
+        assert!(sealed.object.len() <= MAX_OBJECT_BYTES);
+        assert_eq!(rig.bundle_parts(&name, &sealed.object).unwrap(), None);
+        let opened = rig.open_bundle(&name, &sealed.object).unwrap();
         assert_eq!(opened.machines, b.machines);
         // The newest versions stay, in order.
-        let versions: Vec<u32> = opened.golden.iter().map(|g| g.version).collect();
-        assert_eq!(versions, ((left_out as u32 + 1)..=5).collect::<Vec<_>>());
+        let kept = versions(&opened);
+        assert!((1..5).contains(&kept.len()), "{kept:?}");
+        assert_eq!(kept, versions(&b)[5 - kept.len()..]);
 
         // A bundle under the limit goes as it is.
         let small = bundle();
-        let (sealed, left_out) = rig.seal_bundle_to_fit(&name, &small).unwrap();
-        assert_eq!(left_out, 0);
-        assert_eq!(rig.open_bundle(&name, &sealed).unwrap(), small);
+        let sealed = rig.seal_bundle_for_relay(&name, &small).unwrap();
+        assert!(sealed.parts.is_empty());
+        assert_eq!(rig.open_bundle(&name, &sealed.object).unwrap(), small);
+    }
+
+    /// 0.4.79 left out old versions, and Joshua's PC still didn't fit: its
+    /// scan and one Primary Rig version alone pass 2 MB.
+    #[test]
+    fn a_bundle_too_big_with_one_version_goes_in_parts() {
+        let b = big(40000, 3);
+        let rig = RigKey::generate();
+        let name = machine_object("a1").unwrap();
+        let sealed = rig.seal_bundle_for_relay(&name, &b).unwrap();
+        assert!(sealed.parts.len() >= 2, "{}", sealed.parts.len());
+        assert!(sealed.object.len() < 1000, "{}", sealed.object.len());
+        for (part, bytes) in &sealed.parts {
+            assert!(part.starts_with("part/a1/"), "{part}");
+            assert!(bytes.len() <= MAX_OBJECT_BYTES);
+        }
+
+        let listed = rig.bundle_parts(&name, &sealed.object).unwrap().unwrap();
+        let names: Vec<&String> = sealed.parts.iter().map(|(n, _)| n).collect();
+        assert_eq!(listed.iter().collect::<Vec<_>>(), names);
+        let joined: Vec<u8> = sealed.parts.iter().flat_map(|(_, b)| b.clone()).collect();
+        let opened = rig.open_bundle(&name, &joined).unwrap();
+        assert_eq!(opened.machines, b.machines);
+        assert_eq!(versions(&opened), [3]);
+
+        // A build from before parts reads the object as an empty bundle.
+        let old = rig.open_bundle(&name, &sealed.object).unwrap();
+        assert!(old.machines.is_empty() && old.golden.is_empty());
+        assert_eq!(old.exported_from, b.exported_from);
+
+        // Parts out of order, missing, or from another machine don't open.
+        let mut swapped = sealed.parts.clone();
+        swapped.swap(0, 1);
+        let wrong: Vec<u8> = swapped.iter().flat_map(|(_, b)| b.clone()).collect();
+        assert!(rig.open_bundle(&name, &wrong).is_err());
+        let other = machine_object("b2").unwrap();
+        assert!(rig.open_bundle(&other, &joined).is_err());
     }
 
     #[test]

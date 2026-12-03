@@ -72,6 +72,9 @@ pub struct Sync {
     /// This machine's public address as the relay last saw it
     /// (`net_report::public_tag`), from its answer to an upload.
     public: Mutex<Option<String>>,
+    /// The last upload's bundle went in parts, so the next one clears them
+    /// away even if it fits whole.
+    sent_parts: AtomicBool,
     running: AtomicBool,
     nudge: Notify,
     stop: Notify,
@@ -286,9 +289,60 @@ async fn upload(relay: &Relay, state: &Sync, this: &str, rig: &RigKey) -> Result
     let Some((object, sealed)) = out else {
         return Ok(());
     };
-    let ip = relay.put(&object, sealed).await?;
+    let ip = put_bundle(relay, &state.sent_parts, &object, sealed).await?;
     remember_public(state, ip);
     upload_files(relay, rig, &files, &state.on_relay).await
+}
+
+/// Put a machine's sealed bundle on the relay: its parts when it is too big
+/// for one object (decision #150), then the object that names them, since
+/// others fetch on its change. `sent_parts` remembers that parts went up.
+async fn put_bundle(
+    relay: &Relay,
+    sent_parts: &AtomicBool,
+    object: &str,
+    sealed: patchpilot_sync::SealedBundle,
+) -> Result<Option<std::net::IpAddr>, String> {
+    let has_parts = !sealed.parts.is_empty();
+    let mut current = std::collections::HashSet::new();
+    for (name, bytes) in sealed.parts {
+        relay.put(&name, bytes).await?;
+        current.insert(name);
+    }
+    let ip = relay.put(object, sealed.object).await?;
+    // Parts of earlier uploads: nothing names them any more. Looked for only
+    // by a machine that sends parts, or did earlier in this run; a failure
+    // here leaves them for the next upload.
+    let had_parts = sent_parts.swap(has_parts, Ordering::SeqCst);
+    if (had_parts || has_parts)
+        && let Ok(prefix) = patchpilot_sync::part_prefix(object)
+        && let Ok(old) = relay.list(&prefix).await
+    {
+        for o in old.iter().filter(|o| !current.contains(&o.name)) {
+            let _ = relay.delete(&o.name).await;
+        }
+    }
+    Ok(ip)
+}
+
+/// A machine's sealed bundle from the relay, its parts joined. None when it
+/// isn't there, or a part is gone already: that machine uploaded again, and
+/// the change that follows brings the new parts.
+async fn get_bundle(relay: &Relay, rig: &RigKey, object: &str) -> Result<Option<Vec<u8>>, String> {
+    let Some(sealed) = relay.get(object).await? else {
+        return Ok(None);
+    };
+    let Some(parts) = patchpilot_local::sync::incoming_parts(rig, object, &sealed)? else {
+        return Ok(Some(sealed));
+    };
+    let mut joined = Vec::new();
+    for part in &parts {
+        let Some(bytes) = relay.get(part).await? else {
+            return Ok(None);
+        };
+        joined.extend(bytes);
+    }
+    Ok(Some(joined))
 }
 
 /// Put this machine's shareable files (templates, scripts, themes) on the
@@ -446,7 +500,7 @@ async fn fetch_report(relay: &Relay, rig: &RigKey, id: &str, live: bool) -> Opti
 
 /// Fetch and merge another machine's object. True if anything changed.
 async fn pull(relay: &Relay, this: &str, rig: &RigKey, object: &str) -> Result<bool, String> {
-    let Some(sealed) = relay.get(object).await? else {
+    let Some(sealed) = get_bundle(relay, rig, object).await? else {
         return Ok(false);
     };
     let mut store = open(&db_path()?)?;
@@ -723,6 +777,12 @@ impl Relay {
             .and_then(|r| r.ip?.parse().ok()))
     }
 
+    async fn delete(&self, object: &str) -> Result<(), String> {
+        let url = format!("{}/objects/{object}", self.base);
+        check(self.send(|| self.http.delete(&url)).await?).await?;
+        Ok(())
+    }
+
     /// Send with the token, again after a pause if the connection drops
     /// (Windows' os error 10054). Every request here is safe to repeat.
     async fn send(
@@ -951,6 +1011,84 @@ mod tests {
             b"<FXCHAIN\n>\n"
         );
         let _ = std::fs::remove_file(path);
+    }
+
+    /// Joshua's PC: a scan and one Primary Rig version over the relay's 2 MB.
+    #[tokio::test]
+    #[ignore = "needs a relay (PATCHPILOT_RELAY)"]
+    async fn a_bundle_over_the_relay_limit_travels_in_parts() {
+        let json = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/parity/score/laptop.json"
+        ))
+        .unwrap();
+        let mut manifest = patchpilot_core::Manifest::from_json(&json).unwrap();
+        let template = manifest.items[0].clone();
+        for n in 0..40000 {
+            let hash = patchpilot_sync::content_hash(format!("preset {n}").as_bytes());
+            let mut item = template.clone();
+            item.path = patchpilot_core::PortablePath::logical(
+                "PRESETS",
+                format!("Vendor/{}.fxp", hash.as_str()),
+            );
+            manifest.items.push(item);
+        }
+        let mut bundle = patchpilot_core::Bundle::new(1_760_000_000, Some("PC".into()));
+        bundle.golden.push(patchpilot_core::BundleGolden {
+            version: 5,
+            created_at: 1_760_000_000,
+            source_machine_id: None,
+            note: None,
+            manifest: manifest.clone(),
+        });
+        bundle.machines.push(patchpilot_core::BundleMachine {
+            manifest,
+            profile_id: None,
+        });
+
+        let rig = RigKey::generate();
+        let relay = Relay::new(&rig);
+        let object = patchpilot_sync::machine_object("pc").unwrap();
+        // Whole, it is refused.
+        let whole = rig.seal_bundle(&object, &bundle).unwrap();
+        assert!(
+            relay
+                .put(&object, whole)
+                .await
+                .unwrap_err()
+                .contains("too big")
+        );
+
+        let sent_parts = AtomicBool::new(false);
+        let sealed = rig.seal_bundle_for_relay(&object, &bundle).unwrap();
+        let parts = sealed.parts.len();
+        assert!(parts >= 2);
+        put_bundle(&relay, &sent_parts, &object, sealed)
+            .await
+            .unwrap();
+        let got = get_bundle(&relay, &rig, &object).await.unwrap().unwrap();
+        assert_eq!(rig.open_bundle(&object, &got).unwrap(), bundle);
+
+        // The next upload's parts replace these.
+        let sealed = rig.seal_bundle_for_relay(&object, &bundle).unwrap();
+        put_bundle(&relay, &sent_parts, &object, sealed)
+            .await
+            .unwrap();
+        assert_eq!(relay.list("part/pc/").await.unwrap().len(), parts);
+        let got = get_bundle(&relay, &rig, &object).await.unwrap().unwrap();
+        assert_eq!(rig.open_bundle(&object, &got).unwrap(), bundle);
+
+        // A rig that fits again clears them away.
+        bundle.machines[0].manifest.items.truncate(10);
+        bundle.golden[0].manifest.items.truncate(10);
+        let sealed = rig.seal_bundle_for_relay(&object, &bundle).unwrap();
+        assert!(sealed.parts.is_empty());
+        put_bundle(&relay, &sent_parts, &object, sealed)
+            .await
+            .unwrap();
+        assert!(relay.list("part/").await.unwrap().is_empty());
+        let got = get_bundle(&relay, &rig, &object).await.unwrap().unwrap();
+        assert_eq!(rig.open_bundle(&object, &got).unwrap(), bundle);
     }
 
     #[tokio::test]
