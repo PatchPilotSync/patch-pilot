@@ -47,6 +47,9 @@ pub struct StartupCheck {
     /// Those of them the Primary Rig has but this machine's ignores leave
     /// out. Filled by [`StartupCheck::note_hidden`].
     pub hidden_scripts: Vec<String>,
+    /// Why the missing scripts can't be put in place here: a folder on the
+    /// way to them is a broken link or a file (a Finder alias), in words.
+    pub blocked: Option<String>,
     /// Another linked machine whose latest scan has missing scripts that
     /// the Primary Rig lacks: they can be copied from it. Filled by
     /// [`StartupCheck::note_elsewhere`].
@@ -147,6 +150,10 @@ pub fn check(dir: &Path, os: Os, primary: Option<&Manifest>) -> StartupCheck {
         .filter(|rel| crate::find_file(dir, rel).is_none())
         .cloned()
         .collect();
+    let blocked = missing_scripts.iter().find_map(|rel| {
+        let path = rel.split('/').fold(dir.to_owned(), |p, s| p.join(s));
+        crate::not_a_folder(path.parent()?)
+    });
     // Only what the Primary Rig has can come from it.
     let bringable_scripts = missing_scripts
         .iter()
@@ -192,6 +199,7 @@ pub fn check(dir: &Path, os: Os, primary: Option<&Manifest>) -> StartupCheck {
         bringable_scripts,
         hidden_scripts: Vec::new(),
         elsewhere: None,
+        blocked,
         startup_script_differs,
         has_primary: primary.is_some(),
     }
@@ -356,6 +364,43 @@ mod tests {
         let from = c.elsewhere.unwrap();
         assert_eq!(from.machine_id, "pc");
         assert_eq!(from.scripts, ["Scripts/nvk/folder.lua"]);
+    }
+
+    /// Joshua's Mac, 2026-12-02: Bring them over failed with "File exists
+    /// (os error 17)": Reaper's Scripts there wasn't a folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_scripts_folder_that_is_a_broken_link_is_named() {
+        let mac = here(Some("[Misc]\nGlobalStartupAction=_aa\n"), false);
+        let gone = mac.path().join("gone");
+        std::os::unix::fs::symlink(&gone, mac.path().join("Scripts")).unwrap();
+        let c = check(mac.path(), Os::Macos, None);
+        assert_eq!(c.missing_scripts, ["Scripts/nvk/folder.lua"]);
+        let why = c.blocked.unwrap();
+        assert!(
+            why.ends_with(&format!(
+                "Scripts is a link to {}, which doesn't exist",
+                gone.display()
+            )),
+            "{why}"
+        );
+        // A link to a real folder is fine.
+        std::fs::create_dir_all(gone.join("nvk")).unwrap();
+        assert!(check(mac.path(), Os::Macos, None).blocked.is_none());
+        std::fs::write(gone.join("nvk/folder.lua"), "--").unwrap();
+        assert!(
+            check(mac.path(), Os::Macos, None)
+                .missing_scripts
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_scripts_file_is_named() {
+        let mac = here(Some("[Misc]\nGlobalStartupAction=_aa\n"), false);
+        std::fs::write(mac.path().join("Scripts"), "alias").unwrap();
+        let why = check(mac.path(), Os::Macos, None).blocked.unwrap();
+        assert!(why.contains("Scripts is a file, not a folder"), "{why}");
     }
 
     #[test]

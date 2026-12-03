@@ -331,6 +331,53 @@ fn detect_vendor_apps(os: Os, dirs: &SystemDirs) -> Vec<patchpilot_scanner::Vend
     }
 }
 
+/// Why files can't be put at `path`: the first folder on the way to it that
+/// exists but isn't a folder, in words ("…/REAPER/Scripts is a link to
+/// /Users/x/Dropbox/Scripts, which doesn't exist"). `None` when every part
+/// is a folder or doesn't exist yet (it can be made). A link to a folder is
+/// fine. On a Mac a Finder alias is a file, so it shows up here too.
+pub fn not_a_folder(path: &Path) -> Option<String> {
+    let mut at = PathBuf::new();
+    for part in path.components() {
+        at.push(part);
+        let Ok(meta) = std::fs::symlink_metadata(&at) else {
+            // Missing from here on: it can be made.
+            return None;
+        };
+        if meta.is_dir() {
+            continue;
+        }
+        let shown = at.display();
+        if meta.file_type().is_symlink() {
+            let target = std::fs::read_link(&at)
+                .map(|t| t.display().to_string())
+                .unwrap_or_else(|_| "somewhere".to_owned());
+            match std::fs::metadata(&at) {
+                Ok(m) if m.is_dir() => continue,
+                Ok(_) => {
+                    return Some(format!(
+                        "{shown} is a link to {target}, which is a file, not a folder"
+                    ));
+                }
+                Err(_) => {
+                    return Some(format!(
+                        "{shown} is a link to {target}, which doesn't exist"
+                    ));
+                }
+            }
+        }
+        return Some(format!(
+            "{shown} is a file, not a folder{}",
+            if cfg!(target_os = "macos") {
+                " (a Finder alias?)"
+            } else {
+                ""
+            }
+        ));
+    }
+    None
+}
+
 /// The file at `rel` (`/`-separated) below `dir`, if there is one. Names
 /// match without case, as they do on NTFS and a standard Mac volume, so a
 /// path spelled by another machine (a synced key map's script paths) also
